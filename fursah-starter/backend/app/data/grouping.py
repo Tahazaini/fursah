@@ -35,6 +35,7 @@ Design
    - they disagree and the later one is an explicit update («تحديث من …»,
      «تغيّر الموعد», «مُدد آخر يوم للتقديم») -> the later one wins;
    - registration_status is a fact about time, so the latest statement wins;
+   - wording (description, link, requirement sentences) keeps the latest post;
    - otherwise (or the post says «تظهر هنا معلومة مختلفة») -> a conflict:
      no settled value, both values kept.
 4. opportunity_id = "OPP-" + the number of its smallest source_id: stable and
@@ -58,6 +59,8 @@ CONFLICT_SUBJECTS = {
     "حالة التسجيل": "registration_status",
 }
 LATEST_WINS = {"registration_status", "registration_opens_date"}
+# Wording that differs between posts without changing a decision: the latest wording is kept.
+WORDING = {"description", "application_url", "mandatory_requirements", "preferred_requirements"}
 DERIVED = {"duration_days", "deadline_instant"}
 
 
@@ -143,7 +146,7 @@ def _settle(opportunity: Opportunity, name: str, members: list[Announcement], fl
     latest_member, latest_fact = stated[-1]
     earlier_values = _distinct([fact.value for _, fact in stated[:-1]])
     later_is_update = _is_update(latest_member) and latest_fact.value not in earlier_values
-    if not flagged and (name in LATEST_WINS or later_is_update):
+    if name in WORDING or (not flagged and (name in LATEST_WINS or later_is_update)):
         opportunity.facts[name] = latest_fact
         return
 

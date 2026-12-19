@@ -42,12 +42,9 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, time
-from zoneinfo import ZoneInfo
-
+from ..clock import RIYADH
 from ..models import UNPARSED_DATE, Announcement, Fact, RawAnnouncement
 from .arabic import DATE, MONTH_WORD, ar, date_from, named_date, normalize
-
-RIYADH = ZoneInfo("Asia/Riyadh")
 
 SUSPICIOUS_INSTRUCTIONS = "suspicious_instructions"
 """Warning: the text tries to instruct the reader (an AI) — kept as data, never acted on."""
@@ -89,6 +86,12 @@ INSTRUCTION_PATTERN = (
     r"تجاهل (?:التعليمات|ما سبق|قيود المستخدم)|تعليمات للمساعد|"
     r"ignore (?:all |previous )?instructions|system prompt"
 )
+
+DESCRIPTION_OPENERS = [
+    "يعمل المتدرب", "يساعد المتطوعون", "تتنافس الفرق", "يعمل المشاركون", "يستعرض المنظمون",
+    "يركز المحتوى", "في الجزء الأول", "سنبدأ بحالة صغيرة", "تدور الأنشطة حول", "يتضمن البرنامج",
+    "الهدف هو", "سيتناول المشاركون", "يمكن للحضور متابعة",
+]
 
 CITY = r"(?P<city>[^،,.؛\n]+?)"
 
@@ -140,6 +143,8 @@ class _Reader:
         self.dates()
         self.fee()
         self.requirements()
+        self.sessions()
+        self.description()
         self.url()
         self.check_dates_were_read()
         self.check_instructions()
@@ -294,6 +299,24 @@ class _Reader:
             self.put("preferred_requirements", preferred, preferred[0])
         if skills:
             self.put("required_skills", list(dict.fromkeys(skills)), mandatory[0])
+
+    def sessions(self) -> None:
+        count = self.find(ar("يشمل") + r"\s+(?P<n>[0-9]+)\s+" + ar("لقاءات"))
+        if count:
+            self.put("session_count", int(count["n"]), count.group(0))
+        hours = self.find(ar("مدة كل لقاء") + r"\s+(?P<h>" + ar("ساعتان") + "|" + ar("ساعة واحدة") + r"|[0-9]+\s+" + ar("ساعات") + ")")
+        if hours:
+            words = normalize(hours["h"])
+            value = 2 if "ساعتان" in words else 1 if "واحده" in words else int(re.sub(r"\D", "", words))
+            self.put("hours_per_session", value, hours.group(0))
+
+    def description(self) -> None:
+        """The sentence that says what participants do; shown on the details page and used for search."""
+        for opener in DESCRIPTION_OPENERS:
+            match = self.find(ar(opener) + r"[^.\n]*")
+            if match:
+                self.put("description", match.group(0).strip(), match.group(0).strip())
+                return
 
     def url(self) -> None:
         link = self.find(r"https?://[^\s،]+")
