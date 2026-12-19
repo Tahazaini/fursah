@@ -1,18 +1,23 @@
-![SAAI — تعلم الذكاء الاصطناعي بالتطبيق](https://i.imgur.com/YHRhgqv.png)
+# FURSAH — فرصة
 
-**English** | [العربية](README.ar.md)
+تحدي معسكر هندسة الذكاء الاصطناعي المتكامل (SAAI): وكيل ذكاء اصطناعي يبحث في إعلانات الدورات والورش والتدريب والفعاليات، ويقترح الفرص المناسبة للمستخدم مع سبب كل اقتراح ومصادره وما يحتاج إلى تحقق.
 
-# Day 3 implementation
+An AI agent that searches Arabic opportunity announcements and recommends the ones that fit a user, with reasons, sources and caveats.
 
-This repository contains two independent teaching projects:
+| | |
+|---|---|
+| المشروع | [`fursah-starter/`](fursah-starter/README.ar.md) |
+| دليل البناء | [`fursah-starter/GUIDE.ar.md`](fursah-starter/GUIDE.ar.md) · [English](fursah-starter/GUIDE.md) |
+| التصميم | [`fursah-starter/backend/DESIGN.md`](fursah-starter/backend/DESIGN.md) |
+| النشر | [`fursah-starter/DEPLOY.ar.md`](fursah-starter/DEPLOY.ar.md) |
 
-| Project | Purpose | Start here |
-|---|---|---|
-| AI Maintenance Assistant | Instructor case study. Follow its own setup and verification instructions. | [Maintenance guide](ai-maintenance-assistant/README.md) |
-| FURSAH — فرصة | Opportunity search: a FastAPI backend, a React frontend, the API contract between them and a fictional training dataset. | [FURSAH guide](fursah-starter/README.md) |
+## التشغيل السريع
 
-## Start with FURSAH
-
-Follow the [FURSAH guide](fursah-starter/README.md) in order: start the backend, start the frontend, then read how the data was prepared. The package holds 1,000 fictional raw announcements, the interface and a backend that answers searches from those announcements. It needs an `OPENROUTER_API_KEY` in `backend/.env`; without one, searches return an error instead of a guess.
-
-Each project has separate configuration and dependencies. Run commands from the directory named in its guide. The Day 4 evaluation exercises are in [fursah-starter/day4](fursah-starter/day4/README.md).
+```bash
+cd fursah-starter/backend
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env          # ضع OPENROUTER_API_KEY هنا
+python -m pytest checks       # اختبارات كل جزء
+uvicorn app.main:app --reload
+```

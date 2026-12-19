@@ -53,55 +53,6 @@ def _choose_instrumentors(mode: str) -> list[str]:
     return chosen
 
 
-def _tracer_provider(settings, export: bool):
-    """Phoenix's tracer provider when exporting, otherwise a plain one that keeps spans in memory."""
-    if not export:
-        from opentelemetry.sdk.trace import TracerProvider
-
-        provider = TracerProvider()
-        trace.set_tracer_provider(provider)
-        return provider
-    try:
-        from phoenix.otel import register
-    except ImportError as exc:
-        raise RuntimeError(
-            "FURSAH_PHOENIX_ENABLED=true but the tracing packages are not installed: run "
-            "`pip install -r requirements-observability.txt`, or set FURSAH_PHOENIX_ENABLED=false "
-            "(for example in a deployed container)."
-        ) from exc
-    return register(project_name=settings.phoenix_project, endpoint=settings.phoenix_endpoint)
-
-
-def _instrument(name: str, provider, settings, export: bool) -> None:
-    """Switch on one instrumentor, which records the model calls a framework or SDK makes.
-
-    For PydanticAI the order matters: its spans are converted to OpenInference first and then exported, and the
-    first add_span_processor() replaces the default exporter of register(), so the exporter is added again after
-    the converter.
-    """
-    if name == "langchain":
-        from openinference.instrumentation.langchain import LangChainInstrumentor
-
-        LangChainInstrumentor().instrument(tracer_provider=provider)
-    elif name == "openai":
-        from openinference.instrumentation.openai import OpenAIInstrumentor
-
-        OpenAIInstrumentor().instrument(tracer_provider=provider)
-    elif name == "pydantic_ai":
-        from openinference.instrumentation.pydantic_ai import OpenInferenceSpanProcessor
-        from pydantic_ai import Agent
-        from pydantic_ai.models.instrumented import InstrumentationSettings
-
-        provider.add_span_processor(OpenInferenceSpanProcessor())
-        if export:
-            from phoenix.otel import HTTPSpanExporter, SimpleSpanProcessor
-
-            provider.add_span_processor(SimpleSpanProcessor(HTTPSpanExporter(endpoint=settings.phoenix_endpoint)))
-        Agent.instrument_all(InstrumentationSettings(version=5))
-    else:
-        raise ValueError(f"Unknown FURSAH_PHOENIX_INSTRUMENT value: {name}")
-
-
 def setup_observability(export: bool = True) -> list[str]:
     """Send framework spans and custom spans to Phoenix.
 
@@ -114,9 +65,53 @@ def setup_observability(export: bool = True) -> list[str]:
     if not settings.phoenix_enabled or _configured:
         return list(_instrumented)
 
-    provider = _tracer_provider(settings, export)
+    if export:
+        try:
+            from phoenix.otel import HTTPSpanExporter, SimpleSpanProcessor, register
+        except ImportError as exc:
+            raise RuntimeError(
+                "FURSAH_PHOENIX_ENABLED=true but the tracing packages are not installed: run "
+                "`pip install -r requirements-observability.txt`, or set FURSAH_PHOENIX_ENABLED=false "
+                "(for example in a deployed container)."
+            ) from exc
+        provider = register(
+            project_name=settings.phoenix_project, endpoint=settings.phoenix_endpoint
+        )
+    else:
+        from opentelemetry.sdk.trace import TracerProvider
+
+        provider = TracerProvider()
+        trace.set_tracer_provider(provider)
+
     for name in _choose_instrumentors(settings.phoenix_instrument):
-        _instrument(name, provider, settings, export)
+        if name == "langchain":
+            from openinference.instrumentation.langchain import LangChainInstrumentor
+
+            LangChainInstrumentor().instrument(tracer_provider=provider)
+        elif name == "openai":
+            from openinference.instrumentation.openai import OpenAIInstrumentor
+
+            OpenAIInstrumentor().instrument(tracer_provider=provider)
+        elif name == "pydantic_ai":
+            from openinference.instrumentation.pydantic_ai import (
+                OpenInferenceSpanProcessor,
+            )
+            from pydantic_ai import Agent
+            from pydantic_ai.models.instrumented import InstrumentationSettings
+
+            # Order matters: convert PydanticAI spans to OpenInference first, then export.
+            # The first add_span_processor() replaces register()'s default exporter,
+            # so the exporter is added again after the converter.
+            provider.add_span_processor(OpenInferenceSpanProcessor())
+            if export:
+                provider.add_span_processor(
+                    SimpleSpanProcessor(
+                        HTTPSpanExporter(endpoint=settings.phoenix_endpoint)
+                    )
+                )
+            Agent.instrument_all(InstrumentationSettings(version=5))
+        else:
+            raise ValueError(f"Unknown FURSAH_PHOENIX_INSTRUMENT value: {name}")
         _instrumented.append(name)
 
     _configured = True
@@ -126,6 +121,7 @@ def setup_observability(export: bool = True) -> list[str]:
         f"(project: {settings.phoenix_project}, instrumentors: {_instrumented or 'none, custom spans only'})"
     )
     if settings.phoenix_instrument == "auto":
+        # auto sees what is INSTALLED, not what your code calls.
         print(
             "  FURSAH_PHOENIX_INSTRUMENT=auto chose these from the installed packages. If your code calls "
             "the OpenAI SDK directly, set FURSAH_PHOENIX_INSTRUMENT=openai; then check that each model "
@@ -139,12 +135,16 @@ def start_span(name: str, **attributes: Any) -> Iterator[trace.Span]:
     """Open a custom span nested under the framework span that is currently running.
 
     LangGraph runs nodes and tools in worker threads where the instrumentor's span is
-    not "current", so the parent is taken from the instrumentor explicitly. The LangChain parent is looked up only
-    when LangChain is loaded: an installed but unused LangChain cannot be running, and get_current_span() fails then.
+    not "current", so the parent is taken from the instrumentor explicitly.
     Attribute values must be str, bool, int, float, or lists of those.
     """
     parent = None
-    if "langchain" in _instrumented and "langchain_core.runnables.config" in sys.modules:
+    # Only look for a LangChain parent if the app has actually loaded LangChain: an
+    # installed-but-unused LangChain cannot be running, and get_current_span() fails then.
+    if (
+        "langchain" in _instrumented
+        and "langchain_core.runnables.config" in sys.modules
+    ):
         from openinference.instrumentation.langchain import get_current_span
 
         framework_span = get_current_span()

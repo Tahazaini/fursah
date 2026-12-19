@@ -1,9 +1,14 @@
 frontend/
 day4/
+.git
+**/venv/
 **/.venv/
 **/__pycache__/
 **/*.pyc
 **/.pytest_cache/
-backend/.env
+**/.ruff_cache/
+**/tests/
+**/evals/results/
+**/.env
 **/node_modules/
-.git
+**/*.lock

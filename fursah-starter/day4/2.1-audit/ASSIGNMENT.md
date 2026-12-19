@@ -1,12 +1,12 @@
 **English** | [العربية](ASSIGNMENT.ar.md)
 
-# 2.1 Audit the agent for evaluability · 10 minutes
+# 2.1 Audit your backend for evaluability
 
 **Day 4:** [Overview](../README.md) · **Next:** [2.2 Instrument the agent](../2.2-instrument/ASSIGNMENT.md)
 
 ## Goal
 
-Before writing any evaluation code, decide what in your agent can actually be measured, and how.
+Before writing any evaluation code, decide what in your backend can actually be measured, and how.
 
 ## Tests or evaluation?
 
@@ -19,15 +19,15 @@ Traditional tests can be used as **graders inside an evaluation**. Example: chec
 
 ## What you do
 
-1. **List every component of your agent:** the planner or router, each tool, memory or storage, the final answer step. Start from your Day 1 component map, then check it against your code.
+1. **List every component of your own design:** the code or agent that decides what happens next, each tool, each model call, your storage, the final answer step. Start from `backend/DESIGN.md`, then check it against your code. Your design may have no agent, one agent or several: list what it has.
 2. **For each component, write down what it outputs.** Use the real function names from your code.
 3. **Label each output as one kind of check:**
    - **Deterministic:** there is one correct answer that code can check. *Example: the tool was called with the right arguments.*
    - **Verifiable:** there is a fact you can check, but it needs data or state. *Example: the retrieved record was relevant; the record was actually updated.*
-   - **Subjective:** reasonable people could disagree. *Example: the answer was helpful; the tone was right.* This is where an **LLM judge** would be used. Today you will write code graders only, but note where a judge would be needed and what evidence it would need to see.
+   - **Subjective:** reasonable people could disagree. *Example: the answer was helpful; the tone was right.* This is where an **LLM judge** would be used. Note what evidence a judge would need to see: you write it in 2.3.
 4. **Mark anything you cannot observe today because nothing logs it.** Before writing "not logged", check every place data is kept: your storage, the logs, the existing JSONL trace (`FURSAH_TRACE_JSONL_PATH`), and any checkpoint store.
 
-Before labelling something **subjective**, ask whether it could be made deterministic. Instructors will challenge these labels.
+Before labelling something **subjective**, ask whether it could be made deterministic. The course staff will challenge these labels.
 
 ## Hand in
 
@@ -35,7 +35,7 @@ Fill in [`audit_template.md`](audit_template.md): one row per component.
 
 | Column | What to write |
 |---|---|
-| Component | The function or module name, e.g. `repository.search(criteria)` |
+| Component | The function or module name in your code |
 | Output | What it returns, with field names |
 | Kind of check | Deterministic, Verifiable or Subjective, plus one line on how you would check it |
 | Missing signal | What you would need to see but cannot today |
@@ -44,7 +44,7 @@ Keep this table. In 2.2 your custom spans come from the **Missing signal** colum
 
 ## Example: the maintenance assistant from Day 3
 
-This is the audit of the instructor's example, not of FURSAH. Use it for the format, not the answers.
+This is the audit of the class example, not of FURSAH. Use it for the format, not the answers.
 
 | Component | Output | Kind of check | Missing signal |
 |---|---|---|---|

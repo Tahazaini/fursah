@@ -1,56 +1,42 @@
-"""One search from request to answer: build the available title catalog, read and match in one call, then filter."""
+"""The design layer: turn a request into a reply, your way.
 
+Call the blocks in any order, directly in code or through one or several
+agents that use the tools. Write your choice in backend/DESIGN.md.
+
+Spec
+----
+async discover(request, deps) -> DiscoveryResponse
+    request: DiscoveryRequest (schemas.py): query, profile, constraints,
+             request_id, constraint_resolution.
+    deps:    AppDependencies: settings, repository, tracer, now (the fixed
+             today), extras (yours).
+    Reply with exactly one status (schemas.DiscoveryResponse enforces it):
+    - ok:         1 to 3 recommendations, each validated (validation.py).
+    - no_match:   nothing fits; say why in `message`.
+    - needs_info: the query and the form conflict, or a required profile field
+                  is missing; list them in `missing_fields`, set
+                  constraint_conflict when it is a conflict.
+    - error:      raise an error from infrastructure/errors.py instead; the
+                  server builds the reply.
+    Echo request.request_id. Finish within settings.workflow_timeout_seconds
+    (raise WorkflowTimeoutError otherwise). Use deps.now for "today".
+
+application_is_ready(deps) -> bool
+    True when your design can answer: for example, the model key is set and
+    the repository is ready. The server's /ready check calls it.
+
+Check: the 24 cases in evals/ (python -m evals.run_eval) and
+checks/test_workflow_contract.py.
+"""
 from __future__ import annotations
 
-import asyncio
-import json
-
-from .agent import read_and_match
-from .cards import describe_filters, question
-from .data import Deps
-from .infrastructure.errors import ErrorCode, FursahError
-from .infrastructure.observability import start_span
-from .interpretation import resolve_interpretation
+from .infrastructure.dependencies import AppDependencies
 from .schemas import DiscoveryRequest, DiscoveryResponse
-from .search import search, title_catalog_for
 
 
-async def discover(request: DiscoveryRequest, deps: Deps) -> DiscoveryResponse:
-    """Answer one search, within the time the settings allow for it. Every span of the search is under this one."""
-    with start_span(
-        "workflow.discover",
-        request_id=request.request_id,
-        evaluation_time=deps.evaluation_time.isoformat(),
-        **{"openinference.span.kind": "CHAIN"},
-    ) as span:
-        try:
-            async with asyncio.timeout(deps.settings.workflow_timeout_seconds):
-                result = await _run(request, deps)
-        except TimeoutError as exc:
-            raise FursahError(
-                ErrorCode.INTERNAL, status=504, message="The search ran out of time before a result was ready."
-            ) from exc
-        span.set_attribute("outcome", result.status.value)
-        span.set_attribute("recommendation_count", len(result.recommendations))
-        return result
+async def discover(request: DiscoveryRequest, deps: AppDependencies) -> DiscoveryResponse:
+    raise NotImplementedError("discover")
 
 
-async def _run(request: DiscoveryRequest, deps: Deps) -> DiscoveryResponse:
-    snapshot = await asyncio.to_thread(deps.repository.snapshot, deps.evaluation_time)
-    catalog = await asyncio.to_thread(title_catalog_for, snapshot, deps.evaluation_time)
-    reading = await read_and_match(request, catalog, deps)
-    with start_span("resolve_constraints") as span:
-        criteria = resolve_interpretation(request, reading)
-        filters = criteria.filters.for_trace(deps.cities)
-        span.set_attribute("effective_filters", json.dumps(filters, default=str, ensure_ascii=False))
-        span.set_attribute("has_subject", bool(criteria.topic_query or criteria.terms))
-        span.set_attribute(
-            "conflict_fields", ["query"] if criteria.clarification else [c.field for c in criteria.conflicts]
-        )
-    common = {
-        "request_id": request.request_id or "unassigned",
-        "interpreted_filters": describe_filters(criteria.filters),
-    }
-    if criteria.conflict:
-        return question(common, criteria)
-    return await search(request, criteria, deps, snapshot, catalog, common)
+def application_is_ready(deps: AppDependencies) -> bool:
+    return False

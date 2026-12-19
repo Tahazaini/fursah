@@ -1,6 +1,0 @@
-{
-  "include": ["app", "prepare"],
-  "pythonVersion": "3.12",
-  "typeCheckingMode": "standard",
-  "reportMissingImports": "warning"
-}

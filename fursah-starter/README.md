@@ -2,129 +2,136 @@
 
 **English** | [العربية](README.ar.md)
 
-# FURSAH — فرصة
+# FURSAH (فرصة)
 
-Build an opportunity-search application using your Day 1 design and the frameworks and tools you selected on Day 2.
+FURSAH finds opportunities that fit a person: courses, workshops, internships, volunteering and events. A user describes what they want in Arabic. The app answers with up to three matching announcements, explains why each one fits, and links each claim to its source.
 
-This folder holds **1,000 raw fictional announcements, a finished frontend and a working backend**. The backend prepares the announcements, builds a numbered catalog of available titles, reads each search request and matches catalog titles in one model call (with optional tools), filters eligible candidates deterministically against the sources and returns only results the sources support. It needs an `OPENROUTER_API_KEY` in `backend/.env`.
+You build the backend that does this. We supply the data, a finished frontend, the wiring between them, and a check for every building block. On Day 5 you deploy your app on Render.
 
-## Supplied versus student-owned
+**Read this whole page before you start.** Then follow the [guide](GUIDE.md).
 
-| Supplied integration boundary | Student decisions |
+## The date is fixed
+
+"Today" in this project is **18 October 2026, 12:00 Riyadh time**. It is set in `backend/app/clock.py`. It is not a setting.
+
+- Every deadline, start date and registration rule is judged against this date.
+- The server passes it to your code with every request, as `deps.now`.
+- Never read the computer's clock (`datetime.now`, `date.today`, `time.time`). `checks/test_clock.py` fails if any of your files does.
+
+## Schedule
+
+| Day | What you do |
 |---|---|
-| Frontend and its HTTP request/response shapes | Internal records, database schema and storage technology |
-| Endpoint URLs and structured errors | Model provider, authentication, framework or direct SDK |
-| API startup and request validation | Prompts, extraction and retrieval |
-| Request-scoped evaluation time | Tools, orchestration, ranking and eligibility rules |
-| Raw CSV loading helpers | How prepared information is stored and accessed |
+| Day 2 | You receive the starter. Read this page and the guide. |
+| Day 3 | Inspect the starter, complete one part and run it end to end. |
+| Day 4 | Evaluate your backend: [day4/README.md](day4/README.md). |
+| Day 5 | Deploy it on Render: [DEPLOY.md](DEPLOY.md). |
 
-Keep the public API contract compatible with the provided frontend. **This does not prescribe a database schema or agent architecture.** The backend in this folder makes one choice for every row of the Student decisions column; the [backend guide](backend/README.md#what-is-fixed) names the module that holds each one. Those modules may be merged, split, renamed or replaced; reconnect their imports and the API entry points when doing so.
+## What you get and what you build
 
-## Follow this path
+**We supply (don't change):**
 
-| Step | What you do | Visible milestone |
-|---|---|---|
-| 1. Start | Follow the [backend](backend/README.md) and [frontend](frontend/README.md) setup instructions. | Interface opens; `/health` and `/ready` return 200; searching with the third example returns three results. |
-| 2. Understand | Follow the [data guide](data/README.md) and notebook on ten announcements. | You can explain each source, missing facts and related announcements. |
-| 3. Prepare and store | Extend the sample with the facts your application needs; choose your storage. | Your saved records retain their source IDs and original evidence. |
-| 4. Connect details | Implement storage access and map one actual record to the details contract. | `/api/v1/opportunities/{id}` returns that record. |
-| 5. Connect discovery | Retrieve candidates, handle constraints and return a supported outcome. | One real search works through the supplied frontend. |
-| 6. Expand | Apply your preparation to all 1,000 announcements and review difficult cases. | Your complete application handles unknowns, updates and conflicts. |
+| What | Where |
+|---|---|
+| The 1,000 raw announcements | `data/raw/raw_opportunities.csv` |
+| The frontend | `frontend/` |
+| The request and response format | `backend/app/schemas.py`, `frontend/src/types.ts` |
+| The HTTP wiring: errors, request IDs, CORS, `/health`, `/ready` | `backend/app/main.py`, `routes.py`, `infrastructure/` |
+| The fixed date and the shared record types | `backend/app/clock.py`, `models.py` |
+| One finished block, the worked example | `backend/app/rules/availability.py` |
+| One check for every block | `backend/checks/` |
+| The eval: 24 cases with their expected answers | `backend/evals/` |
+| The Dockerfile | `Dockerfile` |
 
-This is a learning sequence, not a required agent architecture. The small sample is a milestone, not a reduced final requirement. The backend in this folder already does steps 3 to 6 in one way; read it as a worked example when you build your own.
+**You build.** Each building block is one file with a written spec at the top. Every block has a check. Run all commands from `backend/`.
 
-### Install in the right environment
+| Block | File | Function | Check |
+|---|---|---|---|
+| Read one announcement into facts | `app/data/extraction.py` | `extract_announcement` | `python -m pytest checks/test_extraction.py` |
+| Group announcements into opportunities | `app/data/grouping.py` | `group_announcements` | `python -m pytest checks/test_grouping.py` |
+| Build your store from the raw file | `app/data/prepare.py` | `prepare` | `python -m pytest checks/test_prepare.py` |
+| Load the store, answer lookups | `app/repository.py` | `OpportunityRepository` | `python -m pytest checks/test_repository.py` |
+| Can someone still register? **Worked example, finished** | `app/rules/availability.py` | `availability` | `python -m pytest checks/test_availability.py` |
+| Does it fit the request and the profile? | `app/rules/constraints.py` | `check_constraints` | `python -m pytest checks/test_constraints.py` |
+| Read the Arabic request with the model | `app/understanding/request_reading.py` | `read_request` | `python -m pytest checks/test_request_reading.py` |
+| Rank by topic | `app/search/retrieval.py` | `search` | `python -m pytest checks/test_retrieval.py` |
+| Call the model safely | `app/llm/client.py` | `ModelClient.complete` | `python -m pytest checks/test_llm_client.py` |
+| The actions code or an agent may take | `app/tools.py` | `search_opportunities`, `get_opportunity_details`, `check_deadline` | `python -m pytest checks/test_tools.py` |
+| Reject anything the data does not support | `app/validation.py` | `validate_recommendations` | `python -m pytest checks/test_validation.py` |
+| The design layer: put it together | `app/workflow.py` | `discover`, `application_is_ready` | `python -m pytest checks/test_workflow_contract.py`, then `python -m evals.run_eval` |
+| One page on your design | `backend/DESIGN.md` | | |
 
-- **API:** install `backend/requirements.txt` in your Python environment.
-- **Tests and evals:** install `backend/requirements-dev.txt`, which includes the API requirements.
-- **Notebook:** select the intended Python kernel, install Jupyter if needed, and use the notebook's package cell for pandas/IPython.
-- **Frontend:** install Node.js with npm, then run `npm ci` in `frontend/`.
-- **Your implementation:** add only the model, storage or framework libraries you choose. The backend in this folder calls the model over plain HTTP and installs no agent framework.
+Until you write a block, its function raises `NotImplementedError`. The server turns that into a "not available yet" reply, so it never crashes.
 
-### Understand the workload
+The design layer is free. You decide the order of the blocks and whether you use no agent, one agent or several. See [GUIDE §4](GUIDE.md#4-the-design-layer).
 
-The nine exercises teach source preparation; they do not complete a search engine. Your first application milestone is one source-backed details response from the sample, followed by one working frontend search. Then expand to the full corpus. Use the [field-mapping worksheet](data/README.md#mapping) before implementation. You do not need to populate every optional field to complete the first working path.
+The full list of files you edit, and those you must not touch, is in [GUIDE §2](GUIDE.md#2-what-you-edit-and-what-you-dont).
 
-## Project map
+## Quick start
 
-```text
-fursah-starter/
-├── README.md
-├── Dockerfile                    # Backend container image
-├── Run-Instructor.ps1            # Windows launcher used by instructors
-├── data/
-│   ├── README.md
-│   ├── data_exploration_and_preparation.ipynb          # English guided exercises
-│   ├── data_exploration_and_preparation.ar.ipynb       # Arabic guided exercises
-│   ├── preparation_helpers.py    # Supplied notebook helpers / أدوات الدفتر
-│   ├── profile-options.json      # Cities, majors, interests and skills, read by both sides
-│   ├── raw/raw_opportunities.csv  # Original evidence; keep unchanged
-│   ├── prepared/opportunities.json  # Snapshot the backend reads; rebuilt by python -m prepare
-│   └── prepared/embeddings.npz      # One vector per announcement; rebuilt by python -m prepare --embed
-├── backend/
-│   ├── README.md
-│   ├── requirements.txt          # What the API needs
-│   ├── requirements-dev.txt      # Adds what the tests and evals need
-│   ├── requirements-observability.txt  # Phoenix tracing for Day 4
-│   ├── .env.example
-│   ├── app/
-│   │   ├── main.py               # Settings, routes and the error answers
-│   │   ├── schemas.py            # Public HTTP contract
-│   │   ├── data.py               # Loads the snapshot; search records and details
-│   │   ├── workflow.py           # discover(): the steps of one search
-│   │   ├── reading.py            # Reading the request with the model
-│   │   ├── interpretation.py     # The reading, the saved profile and the constraints
-│   │   ├── grouping.py           # Announcements into opportunities
-│   │   ├── availability.py       # Whether registration is open
-│   │   ├── eligibility.py        # Whether the user qualifies, and what is still unknown
-│   │   ├── search.py             # Available title catalog and deterministic filtering of matched titles
-│   │   ├── bm25.py               # Tokenizer and optional keyword ranking helper
-│   │   ├── embeddings.py         # Optional vectors file and cosine similarity helper
-│   │   ├── cards.py              # The ok, no_match and needs_info responses, Shortlist and the evidence check
-│   │   ├── agent.py              # One-call request reading, title matching and the optional tool loop
-│   │   ├── tools.py              # The tools the model may call during the reading turn
-│   │   ├── llm.py                # Every model request: chat and embeddings
-│   │   ├── text.py               # Arabic text helpers
-│   │   └── infrastructure/       # Configuration, errors and tracing
-│   ├── prepare/                  # python -m prepare: the raw CSV into the prepared files
-│   ├── evals/                    # Evaluation cases, graders and runners
-│   └── tests/
-├── day4/                         # Day 4 evaluation exercises
-└── frontend/                     # Provided React interface
+You need Python 3.11 or newer and Node.js 20 or newer. You need the OpenRouter key from the bootcamp, and the model ID you are given.
+
+**Terminal 1, the backend.** Run from `fursah-starter/backend/`:
+
+| macOS / Linux | Windows (PowerShell) |
+|---|---|
+| `python3 -m venv .venv` | `py -3.12 -m venv .venv` |
+| `source .venv/bin/activate` | `.venv\Scripts\Activate.ps1` |
+| `python -m pip install -r requirements-dev.txt` | `python -m pip install -r requirements-dev.txt` |
+| `cp .env.example .env` | `Copy-Item .env.example .env` |
+
+Open `backend/.env`. Put the key after `OPENROUTER_API_KEY=` and the model ID after `FURSAH_MODEL=`. Never commit this file, and never put the key in the frontend.
+
+Then start the server:
+
+```bash
+python -m uvicorn app.main:app --reload --port 8000
 ```
 
-These files describe responsibilities, not a required execution order. A team's application may use a different organization.
+You should see `Uvicorn running on http://127.0.0.1:8000`.
 
-## Adding a tool or an agent
+**Terminal 2, the frontend.** Run from `fursah-starter/frontend/`:
 
-A tool or an agent touches these files:
+| macOS / Linux | Windows (PowerShell) |
+|---|---|
+| `npm ci` | `npm ci` |
+| `cp .env.example .env` | `Copy-Item .env.example .env` |
+| `npm run dev` | `npm run dev` |
 
-- A tool is one function in `backend/app/tools.py`, decorated with `@tool("when to use it")`. The decorator adds it to `TOOLS`, and the model is offered it by name with that description during the one reading call (`read_and_match` in `backend/app/agent.py`), before any recommendation card exists. The function receives the model's `argument` and a `Shortlist` holding the eligible numbered catalog entries (`shortlist.entries`, mapping each 1-based catalog number to its eligible `Opportunity` records, and `shortlist.labels`, mapping each eligible number to its catalog line), built lazily on the first tool call. It returns a dictionary serialized as JSON (with non-JSON values such as dates converted via `str`) that the model sees on its next turn as untrusted data. For example, the built-in `get_opportunity_details` takes a catalog number and returns the facts and evidence for each eligible opportunity in that entry. Each call gets a span with `tool.name` and `input.value`.
-The tool checks its own argument and raises `FursahError(ErrorCode.TOOL)` when it is not valid; the model's turn is then rejected as invalid output. The backend limits the tools of one search to `MAX_TOOL_CALLS` calls in all (in `agent.py`), and each tool may be called once with the same argument.
-- An agent is a new module in `backend/app/` that you call from `backend/app/agent.py` (`read_and_match`, around the reading and title-matching turn) or from `backend/app/workflow.py` (`_run`, around `read_and_match` or before the call to `search`). For a model call, use `llm.chat` in `backend/app/llm.py`: it applies the key, the timeout and the retries for you.
-- A new setting is a field in `backend/app/infrastructure/config.py` and a line in `backend/.env.example`.
+You should see `Local: http://127.0.0.1:5173/`.
 
-Add a test for each. The existing tests count the model calls of a search, so a test that turns your agent on will change those counts: keep it off by default.
+## Check that it runs
 
-## What works after setup?
+1. Open <http://localhost:8000/health>. You should see:
+   ```json
+   {"status":"ok","service":"fursah-api"}
+   ```
+2. In a third terminal, in `fursah-starter/backend/` with the virtual environment active, run the check of the finished block:
+   ```bash
+   python -m pytest checks/test_availability.py
+   ```
+   It passes out of the box. The last line reads `N passed`. If it does not pass, read the first failure message and see [Troubleshooting in the guide](GUIDE.md#8-troubleshooting).
+3. Open <http://127.0.0.1:5173>, click the first example request under the search box, then press **اكتشف الفرص**. You see an Arabic message saying the service is not available yet, with the reference `FURSAH_NOT_IMPLEMENTED`. That is expected: the search is your job.
 
-Start the backend and frontend using their guides. `/health` returns HTTP 200. With an API key in `backend/.env`, `/ready` returns HTTP 200 and a search returns `ok`, `no_match` or `needs_info`; without one, `/ready` returns HTTP 503 and a search returns HTTP 503 with `FURSAH_MODEL_NOT_CONFIGURED`. Details for an opportunity ID from a search return HTTP 200, and an unknown ID returns HTTP 404. Invalid requests return HTTP 422. The [backend guide](backend/README.md#what-should-happen-after-setup) shows each one.
+## Where to go next
 
-## Evaluation time
+| When | Read |
+|---|---|
+| While you build | [GUIDE.md](GUIDE.md): how the blocks fit, a worked example, a suggested order and troubleshooting |
+| When you prepare the data | [data/README.md](data/README.md) |
+| The API format, settings and error codes | [backend/README.md](backend/README.md), [frontend/README.md](frontend/README.md) |
+| Day 4: evaluate it | [day4/README.md](day4/README.md) |
+| Day 5: deploy it | [DEPLOY.md](DEPLOY.md) |
 
-The classroom uses **18 October 2026 at 12:00 Asia/Riyadh**. `backend/.env.example` already sets it; the [time policy](backend/README.md#evaluation-time-policy) explains the setting. You may leave it blank to use the actual request time. Keep source dates unchanged.
+## Getting help
 
-## Deploy (Day 5)
+Ask in the class channel. Copy this template and fill it in:
 
-[DEPLOY.md](DEPLOY.md) runs the backend in a Docker container on your laptop, then deploys the backend and frontend on Render and walks through a rollback.
+```text
+What I ran:        <the exact command or the request I sent>
+What I expected:   <the output the guide shows>
+What I got:        <the output or error, copied, not retyped>
+Request ID:        <the request_id from the response, if there is one>
+```
 
-## What counts as a completed exercise?
-
-- Prepare the full raw dataset using your own reproducible process and storage design.
-- Connect your chosen implementation to the public discovery/details contract.
-- Return source-supported results, missing-information requests, no matches or controlled errors as appropriate.
-- Preserve uncertainty, source provenance and conflicting facts; do not invent eligibility confirmation.
-- Make readiness reflect your actual components and configuration.
-- Demonstrate the end-to-end application and explain your design decisions.
-
-Use the backend guide’s API examples and `/docs` to understand the interface. The tests and evals are described in the [backend guide](backend/README.md#evaluate), and the Day 4 exercises are in [day4](day4/README.md).
+Most questions are already answered in [Troubleshooting](GUIDE.md#8-troubleshooting).

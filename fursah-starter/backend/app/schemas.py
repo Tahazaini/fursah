@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from enum import Enum
+import math
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -15,9 +16,15 @@ from pydantic import (
 )
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
-MediumText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-LevelText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+ShortText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
+]
+MediumText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+]
+LevelText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+]
 
 
 class DiscoveryStatus(str, Enum):
@@ -56,14 +63,27 @@ class UserProfile(BaseModel):
 
 class SearchConstraints(BaseModel):
     location_preference: list[ShortText] | None = Field(default=None, max_length=120)
-    opportunity_types: list[Literal["workshop", "course", "internship", "competition", "volunteering", "event"]] = (
-        Field(default_factory=list)
+    opportunity_types: list[
+        Literal[
+            "workshop", "course", "internship", "competition", "volunteering", "event"
+        ]
+    ] = Field(default_factory=list)
+    delivery_modes: list[Literal["in_person", "online", "hybrid"]] = Field(
+        default_factory=list
     )
-    delivery_modes: list[Literal["in_person", "online", "hybrid"]] = Field(default_factory=list)
     available_from: date | None = None
     available_to: date | None = None
     max_duration_days: int | None = Field(default=None, strict=True, gt=0)
-    max_budget_sar: float | None = Field(default=None, strict=True, ge=0, allow_inf_nan=False)
+    max_budget_sar: float | None = Field(
+        default=None, strict=True, ge=0, allow_inf_nan=False
+    )
+
+    @field_validator("max_budget_sar")
+    @classmethod
+    def reject_negative_zero(cls, value: float | None) -> float | None:
+        if value is not None and math.copysign(1.0, value) < 0:
+            raise ValueError("max_budget_sar must not be negative")
+        return value
 
     @model_validator(mode="after")
     def validate_dates(self) -> "SearchConstraints":
@@ -77,7 +97,12 @@ class SearchConstraints(BaseModel):
 
 
 class DiscoveryRequest(BaseModel):
-    request_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] | None = None
+    request_id: (
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
+        ]
+        | None
+    ) = None
     constraint_resolution: Literal["profile", "query"] | None = None
     query: str = Field(min_length=1, max_length=2000)
     profile: UserProfile
@@ -109,40 +134,6 @@ class Recommendation(BaseModel):
     next_action: str | None = None
 
 
-def _ok_problem(response: DiscoveryResponse) -> str | None:
-    if not 1 <= len(response.recommendations) <= 3:
-        return "ok responses require 1 to 3 recommendations"
-    if response.missing_fields:
-        return "ok responses cannot include missing_fields"
-    if response.error_code is not None:
-        return "ok responses cannot include error_code"
-    return None
-
-
-def _no_match_problem(response: DiscoveryResponse) -> str | None:
-    if response.recommendations or response.missing_fields or response.error_code is not None:
-        return "no_match must have empty recommendations/missing_fields and no error_code"
-    return None
-
-
-def _needs_info_problem(response: DiscoveryResponse) -> str | None:
-    if response.recommendations:
-        return "needs_info cannot include recommendations"
-    if not response.missing_fields:
-        return "needs_info requires at least one missing field"
-    if response.error_code is not None:
-        return "needs_info cannot include error_code"
-    return None
-
-
-def _error_problem(response: DiscoveryResponse) -> str | None:
-    if response.recommendations or response.missing_fields:
-        return "error must have empty recommendations and missing_fields"
-    if not response.error_code:
-        return "error requires error_code"
-    return None
-
-
 class DiscoveryResponse(BaseModel):
     request_id: NonBlank
     status: DiscoveryStatus
@@ -156,9 +147,36 @@ class DiscoveryResponse(BaseModel):
 
     @model_validator(mode="after")
     def enforce_outcome_contract(self) -> "DiscoveryResponse":
-        problem = _OUTCOME_PROBLEMS[self.status](self)
-        if problem:
-            raise ValueError(problem)
+        if self.status is DiscoveryStatus.OK:
+            if not 1 <= len(self.recommendations) <= 3:
+                raise ValueError("ok responses require 1 to 3 recommendations")
+            if self.missing_fields:
+                raise ValueError("ok responses cannot include missing_fields")
+            if self.error_code is not None:
+                raise ValueError("ok responses cannot include error_code")
+        elif self.status is DiscoveryStatus.NO_MATCH:
+            if (
+                self.recommendations
+                or self.missing_fields
+                or self.error_code is not None
+            ):
+                raise ValueError(
+                    "no_match must have empty recommendations/missing_fields and no error_code"
+                )
+        elif self.status is DiscoveryStatus.NEEDS_INFO:
+            if self.recommendations:
+                raise ValueError("needs_info cannot include recommendations")
+            if not self.missing_fields:
+                raise ValueError("needs_info requires at least one missing field")
+            if self.error_code is not None:
+                raise ValueError("needs_info cannot include error_code")
+        elif self.status is DiscoveryStatus.ERROR:
+            if self.recommendations or self.missing_fields:
+                raise ValueError(
+                    "error must have empty recommendations and missing_fields"
+                )
+            if not self.error_code:
+                raise ValueError("error requires error_code")
         return self
 
 
@@ -224,9 +242,11 @@ class OpportunityDetailsResponse(BaseModel):
     data_warnings: list[str] = Field(default_factory=list)
 
 
-_OUTCOME_PROBLEMS = {
-    DiscoveryStatus.OK: _ok_problem,
-    DiscoveryStatus.NO_MATCH: _no_match_problem,
-    DiscoveryStatus.NEEDS_INFO: _needs_info_problem,
-    DiscoveryStatus.ERROR: _error_problem,
-}
+class TraceEvent(BaseModel):
+    request_id: NonBlank
+    sequence: int = Field(ge=1)
+    step: str
+    component: str
+    outcome: str
+    elapsed_ms: float = Field(ge=0)
+    evidence_ids: list[str] = Field(default_factory=list)

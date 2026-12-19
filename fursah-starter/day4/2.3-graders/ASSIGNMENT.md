@@ -1,12 +1,12 @@
 **English** | [العربية](ASSIGNMENT.ar.md)
 
-# 2.3 Choose metrics and write graders · 30 minutes
+# 2.3 Choose metrics and write graders
 
 **Day 4:** [Overview](../README.md) · **Previous:** [2.2 Instrument](../2.2-instrument/ASSIGNMENT.md) · **Next:** [2.4 Diagnose and fix](../2.4-diagnose/ASSIGNMENT.md)
 
 ## Goal
 
-One scoring function per component, and a working `run_eval` that applies them to the provided cases.
+Your own evaluation set, and one grader per component of your own design: code where the answer can be checked, an LLM judge where it cannot. A working `run_eval` applies them to the shared cases and to yours.
 
 ## What you are given
 
@@ -14,7 +14,7 @@ One scoring function per component, and a working `run_eval` that applies them t
 |---|---|
 | `backend/evals/run_eval.py` | Starts your app in-process (with its startup code) and sends each case to `POST /api/v1/discover`: no network, but the same route, validation and dependencies as the UI. Collects each case's spans, runs your graders, and prints a score per metric. Do not edit it. |
 | `backend/evals/dev_cases.jsonl` | 24 cases with their expected answers |
-| `backend/evals/graders.py` | `Grade`, the helper `tool_inputs()`, the example `grade_status`, two more graders (`grade_sources` and `grade_ownership`), and the `GRADERS` list. **You write your graders here.** |
+| `backend/evals/graders.py` | `Grade`, the helper `tool_inputs()`, two graders (`grade_status`: is the outcome right? `grade_sources`: are the recommended sources the labelled ones?) and the `GRADERS` list. **You add your graders here.** |
 
 ### A case
 
@@ -48,7 +48,7 @@ Shortened: the real DEV-10 lists 27 excluded and 2 uncertain sources.
 | In none of the lists (off topic) | **Wrong** |
 
 **Every `no_match` case has an empty `uncertain_source_ids`**, so `no_match` is the only correct status there. In `ok` cases an acceptable source always exists, so `ok` is the only correct status.
-- `run_eval` sets `FURSAH_EVALUATION_TIME` to the cases' `evaluation_time`, so your route receives it as `deps.evaluation_time`. Your deadline logic must use `deps.evaluation_time`, not the computer's clock. If your `backend/.env` is blank or holds a different instant, `run_eval` warns you: set the [classroom instant](../README.md#before-you-start) so the UI agrees with the evaluation.
+- Every case carries `evaluation_time`: the fixed "today" of the app (`backend/app/clock.py`). `run_eval` stops if a case was labelled at another instant. Your route receives the fixed date as `deps.now`, and your deadline logic uses it, not the computer's clock.
 - `run_eval` uses `app.main:app`, the same app `uvicorn` starts. If you moved your app, pass it: `--app yourmodule:app`. Startup and cleanup code in your app's lifespan runs once around the whole evaluation.
 
 ### A grader
@@ -64,37 +64,50 @@ def grade_status(case, response, spans):
 |---|---|
 | `case` | One line of `dev_cases.jsonl` |
 | `response` | The `DiscoveryResponse` your workflow returned |
-| `spans` | `{span name: attributes}` for this case's trace, from your 2.2 spans and your framework's. `spans.all(name)` returns every span with that name. `tool_inputs(spans, "search_opportunities")` returns the arguments of every call to that tool. |
+| `spans` | `{span name: attributes}` for this case's trace, from your 2.2 spans and your framework's. `spans.all(name)` returns every span with that name. `tool_inputs(spans, "<your tool name>")` returns the arguments of every call to that tool, for any tool span that records `tool.name` and `input.value`. |
+
+## Build your own evaluation set
+
+The 24 shared cases show the format and give you a first baseline. They are not your whole test: build your own set, from what you have, for what your design does. Use any mix of these:
+
+- **Golden set.** Write searches a real user would make. Read `data/raw/raw_opportunities.csv` to find the announcements that answer each one, and label them as acceptable, excluded (with a reason) or uncertain, as in the case above. Save them in `backend/evals/team_cases.jsonl` (same format, same `evaluation_time`) and run them with `python -m evals.run_eval --cases evals/team_cases.jsonl`.
+- **Held-out split.** `data/samples/` holds labelled announcements and grouping pairs. Set part of them aside before you tune your extraction or grouping, and measure on that part only, with a script or a pytest file of your own. A score measured on the examples you tuned on says little.
+- **Cases for your design's own choices:** asking for missing information, conflicts, eligibility. See the table at the end of this page.
+
+Label every case before you run your backend on it, and keep a case fixed once you start measuring. If you change one, say so next to your results.
 
 ## What you do
 
-1. **Read the example `grade_status`** in `backend/evals/graders.py`.
-2. **For each deterministic or verifiable component in your 2.1 table, write one grader.** Example components: the agent's tool call, search, the final recommendations.
-3. **Use what you recorded in 2.2:** `spans["repo.search"]["candidate_ids"]`. If a grader needs a value you did not record, go back and add it to your span.
+1. **Read the two graders** in `backend/evals/graders.py`: `grade_status` reads only the reply, and `grade_sources` reads the labelled sources. Neither reads a span.
+2. **For each component in your 2.1 table, write one grader:** code for deterministic and verifiable ones, an LLM judge for subjective ones. The components are those of your own design: for example a tool call, the search, a rule, a validation step, the wording of the answer.
+3. **Use what you recorded in 2.2:** `spans["<your span name>"]["<your attribute>"]`. If a grader needs a value you did not record, go back and add it to your span.
 4. **Put the expected and the actual value in `reason`:** `f"expected {expected}, got {got}"`. That line is printed under every failing case, and it is what you read in 2.4 instead of opening the data.
-5. **Return `None` when the metric does not apply** to the case: for example, a search-recall grader on a `no_match` case has no acceptable IDs to find.
+5. **Return `None` when the metric does not apply** to the case: for example, a grader that looks for an acceptable source on a `no_match` case has none to find.
 6. **Add each grader to `GRADERS` and run:**
    ```bash
    cd fursah-starter/backend
    python -m evals.run_eval --label baseline
    ```
-   Start Phoenix first (`phoenix serve`) so each failing case has a trace you can open in the Phoenix project `fursah-eval`; without it, grading still runs but no traces are saved. To rerun only some cases: `--only DEV-03,DEV-07`.
+   Start Phoenix first (`phoenix serve`) so each failing case has a trace you can open; without it, grading still runs but no traces are saved. To rerun only some cases: `--only DEV-03,DEV-07`.
 
-Subjective components (the wording of `reason`, for example) need an LLM judge. Do not write one today; your 2.1 table already names what it would need to see.
+Subjective components (the wording of `reason`, for example) need an LLM judge: a grader that sends the case, the reply and the evidence your 2.1 table names to a model with a short rubric, and turns its answer into a score from 0 to 1. Before you trust a judge, compare its scores with your own labels on a few cases.
 
 ## Reading the output
 
 ```
 DEV-10  FAIL   trace_id=f359d75bba497ac7a147b9c903080808
-        e2e.recommendations          expected any of ['SRC-0557', 'SRC-0639'], got [['SRC-0557'], ['SRC-0663']]; excluded: ['SRC-0663:deadline_passed']
+        e2e.source_evidence          excluded: SRC-0663
 
 metric                          score   n  failing cases
+e2e.source_evidence               0.94  17  DEV-10
 e2e.status                       0.96  24  DEV-19
 
 24 cases: 22 PASS, 2 FAIL
 ```
 
-`n` is the number of cases the metric applied to. Results are also saved in `backend/evals/results/`.
+`n` is the number of cases the metric applied to. The scores above are only an illustration of the format. Results are also saved in `backend/evals/results/`, and the traces go to the Phoenix project `fursah-eval` (searches from the UI go to `fursah`).
+
+`run_eval` exits with code 0 only when no case ends in `FAIL`, `ERROR`, `PROTOCOL ERROR`, `TIMEOUT` or `GRADER ERROR`, and at least one case was evaluated. Any of those makes it exit with code 1.
 
 Each case ends in one of seven outcomes:
 
@@ -104,11 +117,9 @@ Each case ends in one of seven outcomes:
 | `FAIL` | At least one grade is below 1 | Read the `expected … got …` line, then the trace (2.4) |
 | `NOT EVALUATED` | Every grader returned `None`: nothing was measured | Check that your graders apply to this kind of case |
 | `PROTOCOL ERROR` | The reply breaks the API contract the UI relies on: a non-2xx HTTP code with a successful body (the UI shows an error instead), a `request_id` that is not the request's, or a body that is not a valid `DiscoveryResponse` | Fix the reply: it is graded as the error the UI would show. Return `request.request_id` unchanged |
-| `TIMEOUT` | No reply within 100 seconds, the time after which the UI gives up (your workflow's own budget is 90 s). The case is graded as the error the UI would show. If your code blocks the whole process (a synchronous call that never returns), `run_eval` saves this case and stops the run | Find the slow step in the trace. To try a shorter limit: `--case-timeout 30` |
+| `TIMEOUT` | No reply within 100 seconds, the time after which the UI gives up (your workflow's own limit is 90 s). The case is graded as the error the UI would show. If your code blocks the whole process (a synchronous call that never returns), `run_eval` saves this case and stops the run | Find the slow step in the trace. To try a shorter limit: `--case-timeout 30` |
 | `ERROR` | Your app crashed or sent something that is not JSON; the `execution error:` line shows the cause | Fix the crash first: its other grades are not meaningful |
-| `GRADER ERROR` | A grader raised an exception, or returned a score that is not a number from 0 to 1 | Fix the grader: its result is not counted |
-
-`run_eval` exits with status 1 when any case ends in `FAIL`, `ERROR`, `PROTOCOL ERROR`, `TIMEOUT` or `GRADER ERROR`, or when no case was evaluated. Otherwise it exits with status 0.
+| `GRADER ERROR` | A grader raised an exception, or returned a score that is not a number from 0 to 1 | Fix the grader: its result is not counted, and `run_eval` exits with an error |
 
 A wrong `--only` case ID stops the run with the list of valid IDs.
 
@@ -118,13 +129,13 @@ The 24 shared cases test search, constraints, availability and the final answer,
 
 | Behaviour | Why it is not a shared case | Team-defined check |
 |---|---|---|
-| Asking for missing information (`needs_info`) | When to ask is your design decision | Create `backend/evals/team_cases.jsonl` with 1–2 cases following **your documented rule** (same format, same `evaluation_time`). Then run `python -m evals.run_eval --cases evals/team_cases.jsonl`, which calls the live model. Your graders must return `None` where a metric does not apply to `needs_info`. |
-| Controlled failure | A failure has to be provoked | In `backend/.env` set a wrong `OPENROUTER_API_KEY`, restart and search once. The provider rejects the key before any model runs: expect HTTP 503 with `FURSAH_MODEL_KEY_REJECTED`, `status: "error"`, a safe message, no stack trace, no key in the response. Restore your real key afterwards. |
+| Asking for missing information (`needs_info`) | When to ask is your design decision | Write 1–2 cases following **your documented rule** in `backend/evals/team_cases.jsonl` (same format, same `evaluation_time`) and run `python -m evals.run_eval --cases evals/team_cases.jsonl`. Your graders must return `None` where a metric does not apply to `needs_info`. |
+| Controlled failure | A failure has to be provoked | Start the backend with a wrong `OPENROUTER_API_KEY` in `backend/.env` and search once: expect `status: "error"`, a user-level message, no stack trace, no key in the response. |
 | Eligibility at a boundary | It depends on the profile | A team case whose profile conflicts with a mandatory requirement of an opportunity; expect the eligibility your rule says (`uncertain`, or not recommended). |
-| Details consistency | It is a separate endpoint | For one recommended opportunity, `GET /api/v1/opportunities/{id}`: title, deadline, fee and `source_ids` must match the recommendation. |
+| Details consistency | It is a separate endpoint | For one recommended opportunity, `GET /api/v1/opportunities/{id}`: title, deadline, location and `source_ids` must match the recommendation. |
 
-**Do at least one of these** within the 2.3 time.
+**Do at least one of these.**
 
 ## Hand in
 
-`backend/evals/graders.py` with one grader per component, the baseline table printed by `run_eval`, and **one team-defined check** from the table above with its result. Label which results come from the shared cases and which test your own design. This is your starting point for 2.4.
+Your evaluation set (`backend/evals/team_cases.jsonl` and any split you held out) with a few lines on how you built and labelled it, `backend/evals/graders.py` with one grader per component of your design, the baseline tables printed by `run_eval` for the shared cases and for yours, and **one team-defined check** from the table above with its result. Label which results come from the shared cases and which test your own design. This is your starting point for 2.4.

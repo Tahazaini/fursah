@@ -1,63 +1,52 @@
-"""The tools the model may call during the reading turn: one decorated function each, registered in TOOLS."""
+"""Block: the actions your code or an agent may take.
 
+Every tool returns plain JSON-ready dicts and names the source_ids behind
+what it returns, so a later step (or a grader) can check them. An agent sees
+only what a tool returns: put the facts it needs, with their quotes, in the
+result.
+
+Spec
+----
+search_opportunities(repository, filters, profile, now, top_k=10) -> list[dict]
+    Run the rules and the ranking: availability (rules.availability),
+    constraints (rules.constraints), then search.retrieval on filters.topic.
+    Leave out what cannot be registered for or fails a constraint; keep
+    "unknown" ones and say so. Each item: opportunity_id, title, source_ids,
+    availability state and reason, constraint verdict, unknowns, score. Use
+    these exact keys: opportunity_id, title, source_ids, availability_state,
+    availability_reason, constraint_verdict, unknowns, score.
+
+get_opportunity_details(opportunity_id, candidates) -> dict
+    The settled facts of one candidate, each with its quote and source_id.
+    An opportunity_id that is not among `candidates` (the ones this request
+    found) raises ToolExecutionError: a tool never reaches outside the search.
+    Shape: opportunity_id, source_ids and facts, where facts maps a field name
+    to {value, quote, source_id}. Dates are written as ISO text. A field the
+    data does not state is left out of facts: an unknown fee is not 0.
+
+check_deadline(repository, opportunity_id, now) -> dict
+    opportunity_id, state, reason, can_register, source_ids.
+    An unknown ID raises ToolExecutionError.
+
+Check: checks/test_tools.py.
+"""
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
 
-from .cards import Shortlist
-from .grouping import Opportunity
-from .infrastructure.errors import ErrorCode, FursahError
-
-_DETAIL_FIELDS = (
-    "fee_sar",
-    "delivery_mode",
-    "physical_attendance_required",
-    "registration_status",
-    "mandatory_requirements",
-)
+from .models import Candidate, SearchFilters
+from .repository import OpportunityRepository
+from .schemas import UserProfile
 
 
-@dataclass(frozen=True)
-class Tool:
-    description: str
-    run: Callable[[str, Shortlist], dict[str, Any]]
+def search_opportunities(repository: OpportunityRepository, filters: SearchFilters, profile: UserProfile,
+                         now: datetime, top_k: int = 10) -> list[dict]:
+    raise NotImplementedError("search_opportunities")
 
 
-TOOLS: dict[str, Tool] = {}
+def get_opportunity_details(opportunity_id: str, candidates: list[Candidate]) -> dict:
+    raise NotImplementedError("get_opportunity_details")
 
 
-def tool(description: str):
-    """Register a function as a tool under its own name. The model is offered it, with this description."""
-
-    def register(run: Callable[[str, Shortlist], dict[str, Any]]):
-        TOOLS[run.__name__] = Tool(description, run)
-        return run
-
-    return register
-
-
-def _opportunity_details(group: Opportunity) -> dict[str, Any]:
-    return {
-        "opportunity_id": group.opportunity_id,
-        "source_ids": group.source_ids,
-        "facts": {name: group.fields.get(name) for name in _DETAIL_FIELDS},
-        "evidence": [{"source_id": a.source_id, "quotes": a.evidence} for a in group.announcements],
-        "warnings": group.warnings,
-    }
-
-
-@tool("Read the facts and the evidence quotes of one catalog entry. The argument is its catalog number.")
-def get_opportunity_details(catalog_number: str, shortlist: Shortlist) -> dict[str, Any]:
-    stripped = catalog_number.strip()
-    if not stripped.isascii() or not stripped.isdigit():
-        raise FursahError(ErrorCode.TOOL)
-    catalog_id = int(stripped)
-    groups = shortlist.entries.get(catalog_id)
-    if not groups:
-        raise FursahError(ErrorCode.TOOL)
-    return {
-        "catalog_id": catalog_id,
-        "opportunities": [_opportunity_details(group) for group in groups],
-    }
+def check_deadline(repository: OpportunityRepository, opportunity_id: str, now: datetime) -> dict:
+    raise NotImplementedError("check_deadline")

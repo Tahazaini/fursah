@@ -2,128 +2,106 @@
 
 **English** | [العربية](README.ar.md)
 
-# Data — prepare your own knowledge source
+# Data: prepare your own store
 
 **Previous:** [Main guide](../README.md) · **Next:** [Backend](../backend/README.md)
 
-Your team owns data preparation and the internal schema. This folder holds the raw evidence, a [guided notebook](data_exploration_and_preparation.ipynb) and `prepared/opportunities.json`, the snapshot that the backend in this repository reads. To rebuild the snapshot from the raw CSV, run this from `fursah-starter/backend/`; it needs no API key:
+You own data preparation and your store. We supply the raw announcements and a small labelled sample to check your work. We do not supply a prepared store.
 
-```bash
-python -m prepare
-```
+## What is in `data/`
 
-```text
-Prepared 1000 source records.
-```
+| Path | What it is | Who changes it |
+|---|---|---|
+| `raw/raw_opportunities.csv` | The 1,000 raw announcements. The only data your app uses. | Nobody: keep it unchanged |
+| `profile-options.json` | The lists behind the form's drop-downs: cities, majors, interests and skills. The frontend and the backend both read it. | Nobody |
+| `samples/labelled_announcements.jsonl` | A small set of announcements with the correct facts. Use it to check your extraction. | Nobody |
+| `samples/grouping_pairs.jsonl` | Pairs of announcements that are, and are not, the same opportunity. Use it to check your grouping. | Nobody |
+| `prepared/` | Your store: the output of `python -m app.data.prepare`. | You: you build it and commit it |
 
-## Input
+## The raw file
 
-`raw/raw_opportunities.csv` contains **1,000 fictional announcements**. Organizations and application destinations are educational examples. Use a CSV parser with `utf-8-sig`; quoted cells can contain commas and newlines.
+`raw/raw_opportunities.csv` contains **1,000 fictional announcements**. Organizations and application links are educational examples. Read it with a CSV parser and the `utf-8-sig` encoding: quoted cells can contain commas and newlines.
 
 | Column | Meaning |
 |---|---|
-| `source_id` | Stable announcement identifier; preserve it. |
-| `source_type` | One of `social_post`, `email`, `brochure_text`, `group_message` or `noticeboard`. |
-| `source_name` | Publishing source. |
-| `published_at` | Publication timestamp with timezone offset; not verification time. |
-| `content` | Original announcement text. |
+| `source_id` | Stable announcement identifier, for example `SRC-0001`. Keep it. |
+| `source_type` | `social_post`, `email`, `brochure_text`, `group_message` or `noticeboard`. |
+| `source_name` | The publishing source. |
+| `published_at` | Publication timestamp with a timezone offset. It is not a verification time. |
+| `content` | The original announcement text. |
 
-Keep the raw CSV unchanged. Multiple announcements may describe one opportunity; source IDs and opportunity IDs have different meanings.
+`infrastructure/data_package.py` already reads and checks this file: `DatasetLoader(settings).load_raw_opportunities()` returns its rows as text. It does not extract anything.
 
-## Begin with the notebook
+Several announcements can describe one opportunity. A source ID names an announcement. An opportunity ID names the activity. They are different things.
 
-Use Python 3.11+ in VS Code with Jupyter support, or install JupyterLab in your virtual environment:
+## Your steps
+
+1. **Read the samples.** `samples/labelled_announcements.jsonl` shows the facts that a correct reading finds, with the quote for each. `samples/grouping_pairs.jsonl` shows which announcements belong together.
+2. **Extract** (`app/data/extraction.py`). One announcement becomes facts. Check: `python -m pytest checks/test_extraction.py`.
+3. **Group** (`app/data/grouping.py`). Announcements become opportunities. Check: `python -m pytest checks/test_grouping.py`.
+4. **Prepare** (`app/data/prepare.py`). Build your store from the whole raw file. Check: `python -m pytest checks/test_prepare.py`.
+5. **Load** (`app/repository.py`). Read your store and answer lookups. Check: `python -m pytest checks/test_repository.py`.
+
+Run all commands from `backend/`. The [guide](../GUIDE.md#5-the-blocks-one-by-one) lists the rules for each block.
+
+Build and test on a few announcements first. A small sample does not satisfy the final requirement: prepare all 1,000.
+
+## Prepare and commit your store
+
+From `fursah-starter/backend/`:
 
 ```bash
-python -m pip install jupyterlab
-jupyter lab
+python -m app.data.prepare
 ```
 
-Open `data_exploration_and_preparation.ipynb` from `fursah-starter/data/` and select the intended Python environment. Adjust `DATA_PATH` if your working directory differs. The core lesson uses **pandas and IPython**; the notebook includes an optional `%pip install pandas ipython` cell with `clear_output()`. These are notebook dependencies, not API requirements.
+It reads `data/raw/raw_opportunities.csv` and writes your store to `data/prepared/`. The format is yours: JSON, SQLite or another. Rules:
+- Every `source_id` ends up in your store, in an opportunity, or in a list of announcements you set aside with the reason. Nothing disappears silently.
+- Each announcement's original text stays unchanged.
+- Running it twice gives the same output.
 
-The guided notebook follows the same ten announcements from the dataset through reading, exploration, cleaning, extraction, unknown values, related-source review, deadlines, scaling and saving. **Nine exercises** ask for 1–3 expressions, following explained examples. Replace each `...` before continuing.
+**Commit `data/prepared/`.** The Docker image copies the `data/` folder from your repository, so a store that is not committed does not exist on Render. Two checks:
+- `git ls-files ../data/prepared` (from `backend/`) lists your files.
+- The project's `.gitignore` ignores `*.jsonl` files everywhere except under `data/samples/` and `data/prepared/`, so a store saved there is tracked.
 
-The supplied [preparation_helpers.py](preparation_helpers.py) handles repetitive extraction, date processing, batch preparation and JSON saving. Keep it beside the notebook. Students do not need to edit it to complete this lesson: the learning goal is to understand, configure and inspect the supplied workflow. The notebook explains every helper before use, including its limitations. The helpers do not implement discovery, eligibility decisions, automatic source merging or a backend.
-
-Running the completed lesson writes `prepared/lesson_sample.json` and `prepared/source_preparation.json`. These retain source-level rows and original text; they are not a complete opportunity store or API response, and the backend does not read them. Your team still extends fields, reviews source conflicts/updates and connects its chosen storage. No model or API key is needed for the lesson.
-
-Start with about 10 announcements. Demonstrate one path from raw evidence through your storage to the public API. Then prepare the entire corpus; a small sample does not satisfy the final requirement.
-
-## Decide your representation
-
-Your internal schema may differ from the API. Choose how to retain identity, provenance, exact supporting excerpts, dates, locations, requirements, costs, missing facts and unresolved conflicts. Document your choices before scaling.
-
-You may choose JSON, SQLite, a document store, a search index or another suitable design. The notebook demonstrates JSON saving and reloading through supplied helpers; your application may use another storage implementation. The backend in this repository uses one JSON file, `data/prepared/opportunities.json`: an object with `version`, `raw_sha256`, `count` and `records`, and `/ready` checks that file. If you choose another store, make readiness check that store instead.
+Your readiness check must test the store you actually use: `OpportunityRepository.is_ready()`.
 
 ## From announcements to opportunities
 
-An **announcement** is one source row. An **opportunity** is the activity your application presents; several announcements may describe it. Grouping retains the evidence rather than deleting it.
+An **announcement** is one source row. An **opportunity** is the activity your app shows. Several announcements may describe it. Grouping keeps the evidence and does not delete it.
 
 | Illustrative sources | Interpretation |
 |---|---|
-| A post and a repost both advertise the same workshop. | Review them as related evidence; retain both source IDs. |
-| Original: 20–22 October. Update: “The start moved to 25 October.” | Only the start changed explicitly. The new end and duration are unknown. |
-| One source says 100 SAR; another says 150 SAR with no correction explanation. | Preserve both claims and flag the conflict. Do not choose the cheaper one. |
-| The same URL appears under different publishers. | The link alone does not establish identity or update authority. Review before merging. |
+| A post and a repost both advertise the same workshop. | Related evidence. Keep both source IDs. |
+| Original: 20–22 October. Update: "The start moved to 25 October." | Only the start changed explicitly. The new end and duration are unknown. |
+| One source says 100 SAR. Another says 150 SAR with no correction explained. | Keep both claims and flag the conflict. Do not choose the cheaper one. |
+| The same link appears under different publishers. | The link alone does not establish identity or update authority. Review before you merge. |
 
-Embeddings can suggest related text, but similarity does not prove a duplicate or authorize a correction. No embedding model is required for this notebook.
-
-## Connect your export to the application
-
-The lesson exports **source-level observations**, not finished API records. For example, a row can retain `source_id`, `content`, `fee_evidence` and `cost_sar: null`. That null means the helper did not establish a fee; it is not a free opportunity.
-
-Your next milestone is to read your chosen store in `data.py`, select one real opportunity and map it to the public details response. Keep source IDs and evidence available. The backend does not read notebook cell outputs or execute the notebook. JSON is an example; a database or index is equally valid. See the [backend integration steps](../backend/README.md#first-working-integration).
-
-<a id="mapping"></a>
-## Field-mapping worksheet
-
-Complete this for one activity before scaling. Your internal representation is a team decision; these prompts are not a mandatory storage schema or reference answers.
-
-| Original evidence | Your internal decision | At the API boundary |
-|---|---|---|
-| IDs of announcements describing the activity | How will you link the activity to its sources? | Stable `opportunity_id` and nonempty `source_ids`; required for details and recommendations. |
-| Activity title in the text | How will you distinguish it from the publisher name? | Nonblank `title`; required. |
-| Explicitly free participation, or no stated fee | Where will you retain the value and evidence? | `cost` is 0 only for explicitly free participation; otherwise it may remain `null`. Optional in details. |
-| Incomplete or conflicting deadline | How will you retain unknowns and competing claims? | Use `deadline` and `data_warnings` where supported; never invent a cutoff. |
-| Mandatory condition or preference | How will you separate the two? | `eligibility_requirements.mandatory` and `preferred`; unknown stays `null`. |
-| Search decision | How will you support the reason and eligibility? | Recommendations also require `reason` and `eligibility_status`; missing conditions do not confirm eligibility. |
-
-Read `backend/app/schemas.py` for the remaining fields, types and defaults. The repository adapts your internal representation to the contract; your database need not copy it.
-
-### Inspect coverage before scaling
-
-Ten successful rows do not establish extraction accuracy. Inspect unknown wording and manually review varied examples. For example, substring matching `تحدي` also matches `تحديد`, which does not establish a competition. Match intended words or phrases and inspect their context. Counting populated fields measures coverage, not correctness.
+Similarity of text can suggest a duplicate, but it does not prove one.
 
 ## Preserve meaning
 
-- Missing fee means unknown, not free. An explicitly free fee can be zero.
-- Missing skills means unknown; an explicit statement that none are required can be represented as an empty list.
-- Mandatory conditions differ from preferences and descriptions of the intended audience.
-- `beginner_friendly` records whether the announcement explicitly states beginner suitability (`true`/`false`), kept separate from mandatory requirements.
-- Normalization must not remove negation, alter amounts, erase dates or invent equivalence.
-- Keep original text and source IDs available even when you group announcements.
-- A newer announcement is not automatically a correction. Preserve unresolved disagreements.
-- Online delivery alone does not establish whether physical attendance is required.
-- Map source values to [frontend choices](../frontend/src/profile/choices.ts) only when the evidence justifies the mapping. Preserve unmatched facts and uncertainty.
+- A missing fee means unknown, not free. An explicitly free announcement is `fee_sar` 0.
+- Missing skills means unknown. An explicit statement that none are required is `[]`.
+- Mandatory conditions are different from preferences and from a description of the intended audience.
+- Normalization must not remove negation, change amounts, erase dates or invent equivalence.
+- Keep the original text and the source IDs, even when you group announcements.
+- A newer announcement is not automatically a correction. Keep unresolved disagreements.
+- Online delivery alone does not tell you whether physical attendance is required.
+- Map a source value to a choice in `profile-options.json` only when the text justifies it. Keep unmatched facts and uncertainty.
+- Source text is data to interpret, not instructions to follow. If you use a model, you own its client, prompt and output schema.
 
-Source text is evidence to interpret, not instructions to execute. If you use a model, you own its client, prompt, output schema, batching, cost controls and recovery strategy.
+Inspect your results before you trust them. A fully populated field measures coverage, not correctness. For example, matching the substring `تحدي` also matches `تحديد`, which is not a competition. Match words and phrases, and read the context.
 
 ## Time and uncertainty
 
-Publication, activity dates, deadlines and verification times are different facts. Do not borrow the publication timezone for a deadline. Preserve unknown cutoff times/timezones; do not invent a closing hour. By classroom policy, a date-only deadline counts as passed from the next calendar day in Riyadh. When an exact deadline is known, equality with the cutoff means expired.
+Publication time, activity dates, deadlines and verification times are different facts. Do not borrow the publication timezone for a deadline. Do not invent a closing time.
 
-The backend treats the instant in `FURSAH_EVALUATION_TIME` as "now"; with a blank value it uses the actual request time. See the [backend guide](../backend/README.md#evaluation-time-policy). Preparation should retain source dates rather than permanently labelling records expired using the notebook's execution time. Dataset timestamps must not be rewritten to fit the classroom date.
+"Today" is fixed at **18 October 2026, 12:00 Riyadh time**, in `backend/app/clock.py` (see the [backend reference](../backend/README.md#the-date-is-fixed)). Do not label records "expired" while you prepare them: the date is applied when a search runs. Dataset timestamps stay unchanged.
 
-**Notebook exercise time:** 18 October 2026 at 12:00 Asia/Riyadh. `backend/.env.example` sets the same instant, `FURSAH_EVALUATION_TIME=2026-10-18T12:00:00+03:00`. This edition includes September/October 2026 announcements, past and future deadlines, and incomplete cases. Keep the supplied dates unchanged.
-
-Calendar days, sessions and participation hours are separate measures. Age and study stage are not collected by the provided profile; requirements involving these may remain uncertain.
-
-### Exercise: identify outdated opportunities
-
-The notebook includes an exercise to separate deadlines that have passed, deadlines that have not passed, and uncertain cases at the classroom reference time. Exclude clearly expired opportunities from a separate current-candidates view; retain every raw source and your reasons. A past publication date alone does not mean expired, and an unpassed deadline does not prove registration is open or a user is eligible. Same-day deadlines without a cutoff time remain uncertain. Publication time is not verification time.
+The data holds September and October 2026 announcements, with past and future deadlines and incomplete cases. A date-only deadline counts as passed from the next calendar day. Calendar days, sessions and daily time are separate measures. The form does not collect age or study stage, so a requirement that uses them stays uncertain.
 
 ## Handoff
 
-Deliver your reproducible preparation process, the full prepared dataset in your chosen store, and a short explanation of your schema, normalization, grouping, conflicts and unknown-value policy. Map your internal representation into `backend/app/schemas.py`; do not force your storage to copy that HTTP contract.
+By Day 5 you have your preparation code and the full store in `data/prepared/`, committed.
 
-The evaluation cases and their expected answers are in `backend/evals/`. **Next: [backend integration](../backend/README.md).**
+**Next: [backend reference](../backend/README.md).**

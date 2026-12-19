@@ -1,6 +1,8 @@
+**English** | [العربية](audit_template.ar.md)
+
 # Evaluability audit: team ____________
 
-Framework or SDK used: ____________
+Design (no agent, one agent or several) and framework or SDK used: ____________
 
 | Component | Output | Kind of check | Missing signal |
 |---|---|---|---|
