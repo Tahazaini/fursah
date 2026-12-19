@@ -184,7 +184,10 @@ class _Reader:
             city_quote = self.text[hybrid.start(): hybrid.end("city")]
             self.city(hybrid["city"], city_quote)
             first_session = self.find(ar("يتطلب إكمال البرنامج حضور اللقاء الأول في الموقع"))
-            self.put("physical_attendance_required", True, first_session.group(0) if first_session else hybrid.group(0))
+            attendance_quote = first_session.group(0) if first_session else hybrid.group(0)
+            self.put("physical_attendance_required", True, attendance_quote)
+            if first_session:
+                self.put("remote_participation_allowed", False, attendance_quote)
         elif online:
             self.put("delivery_mode", "online", online.group(0))
             self.put("remote_participation_allowed", True, online.group(0))
