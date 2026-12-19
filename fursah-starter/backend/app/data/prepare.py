@@ -30,11 +30,12 @@ from another raw file can be noticed.
 from __future__ import annotations
 
 import csv
-import hashlib
+import io
 import sys
 from pathlib import Path
 
 from ..infrastructure.config import get_settings
+from ..infrastructure.data_package import canonical_csv_bytes, raw_csv_fingerprint
 from ..models import Announcement, RawAnnouncement
 from .extraction import extract_announcement
 from .grouping import group_announcements
@@ -47,11 +48,12 @@ REQUIRED_FACTS = {
 
 
 def read_raw(raw_csv: Path) -> list[RawAnnouncement]:
-    with open(raw_csv, encoding="utf-8-sig", newline="") as stream:
-        return [
-            RawAnnouncement(row["source_id"], row["source_type"], row["source_name"], row["published_at"], row["content"])
-            for row in csv.DictReader(stream)
-        ]
+    """Rows of the raw file. Line endings are normalized first, so a Windows checkout builds the same store."""
+    text = canonical_csv_bytes(raw_csv).decode("utf-8-sig")
+    return [
+        RawAnnouncement(row["source_id"], row["source_type"], row["source_name"], row["published_at"], row["content"])
+        for row in csv.DictReader(io.StringIO(text, newline=""))
+    ]
 
 
 def prepare(raw_csv: Path, out_dir: Path) -> None:
@@ -71,7 +73,7 @@ def prepare(raw_csv: Path, out_dir: Path) -> None:
             continue
         usable.append(announcement)
     opportunities = group_announcements(usable)
-    fingerprint = hashlib.sha256(raw_csv.read_bytes()).hexdigest()
+    fingerprint = raw_csv_fingerprint(canonical_csv_bytes(raw_csv))
     write_store(out_dir, opportunities, skipped, fingerprint)
 
 

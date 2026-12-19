@@ -1,0 +1,4 @@
+# Keep data files byte-identical on every OS, so prepare() builds the same store everywhere.
+*.csv text eol=lf
+*.json text eol=lf
+*.jsonl text eol=lf
