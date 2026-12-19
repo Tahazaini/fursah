@@ -1,0 +1,8 @@
+# Everything in requirements.txt, plus what the tests, the evals and the code checks need:
+#   python -m pip install -r requirements-dev.txt
+-r requirements.txt
+pytest==9.2.0
+opentelemetry-sdk==1.44.0
+ruff==0.15.12
+vulture==2.16
+pyright==1.1.409

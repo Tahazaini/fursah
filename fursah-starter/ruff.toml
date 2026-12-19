@@ -1,0 +1,9 @@
+target-version = "py312"
+line-length = 120
+extend-exclude = ["frontend"]
+
+[lint]
+extend-select = ["C901"]
+
+[lint.mccabe]
+max-complexity = 10
