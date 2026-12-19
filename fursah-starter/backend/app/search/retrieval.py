@@ -31,6 +31,10 @@ free and gives the same order every time.
    query words. Rare words count more than common ones.
 3. A candidate is a real match only when coverage >= MIN_COVERAGE: sharing
    one common word («تصميم») with a different topic is not a match.
+   Words that no announcement in the whole store uses («للمبتدئين») are dropped
+   from the query first (`known_words`, Day 4 fix): they can match nothing, so
+   they must not count against every candidate. If fewer than half of the
+   topic's words are known, the topic itself is unknown: no match.
 4. score = 100 * coverage, plus a bonus when the whole topic appears as one
    phrase in the title. Ties keep a stable order (opportunity_id).
 """
@@ -45,6 +49,7 @@ from ..data.arabic import normalize
 from ..models import Candidate
 
 MIN_COVERAGE = 0.6
+MIN_KNOWN_SHARE = 0.5  # at least half of the topic's words must appear somewhere in the store
 DESCRIPTION_WEIGHT = 0.5
 PHRASE_BONUS = 20.0
 
@@ -98,8 +103,25 @@ def _fields(candidate: Candidate) -> tuple[set[str], set[str], str]:
     return set(words(title)), set(words(description)), " ".join(words(title))
 
 
-def search(text: str, candidates: list[Candidate], top_k: int = 10) -> list[Candidate]:
+def vocabulary(opportunities) -> Counter:
+    """How many opportunities of the whole store use each word (title or description)."""
+    counts: Counter = Counter()
+    for opportunity in opportunities:
+        title, description, _ = _fields(Candidate(opportunity, None, None))  # type: ignore[arg-type]
+        counts.update(title | description)
+    return counts
+
+
+def search(text: str, candidates: list[Candidate], top_k: int = 10, known_words: Counter | None = None) -> list[Candidate]:
     query = list(dict.fromkeys(words(text)))
+    if known_words is not None and query:
+        # A word no announcement in the whole store uses («للمبتدئين», «أساسيات») cannot tell candidates
+        # apart, so it must not count against them. A word the store uses but this pool lacks still counts:
+        # the filters removed those opportunities, and sharing the other words is not a match.
+        known = [w for w in query if known_words.get(w, 0) > 0]
+        if len(known) < MIN_KNOWN_SHARE * len(query):
+            return []  # most of the topic is unknown to the data: «الطبخ الصحي» is not «النوم الصحي»
+        query = known
     if not query or not candidates or top_k <= 0:
         return []
 

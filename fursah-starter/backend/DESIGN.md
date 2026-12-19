@@ -59,10 +59,16 @@ One trace line (`deps.tracer`) and one Phoenix span (`start_span`) per step, wit
 
 | Span | Attributes |
 |---|---|
-| `read_request` | `input.value` (the query), `output.value` (the filters in words), outcome `read` or `conflict` |
-| `search_opportunities` | `tool.name`, `input.value` (topic + filters), `output.value` (each candidate: availability, verdict, unknowns, score), `evidence_ids` |
-| `choose` | `evidence_ids` of the chosen candidates, outcome `N chosen` |
-| `validate_recommendations` | `evidence_ids` of the recommendations, outcome `valid` |
-| `explain_no_match` | outcome `no_match` |
+| `understanding.read_request` | `input.value` (the query), `output.value`, `filters.*` (cities, types, modes, budget, dates, conflicts) |
+| `llm.complete` (LLM) | `llm.model_name`, messages, answer, `llm.token_count.prompt/completion/total`, `llm.attempts` |
+| `tool.search_opportunities` (TOOL) | `tool.name`, `input.value` (arguments), `output.value` (each candidate: availability, verdict, unknowns, score) |
+| `rules.availability` | `kept_count`, `dropped_by_state` |
+| `rules.constraints` | `kept_count`, `failed_count`, `unknown_count` |
+| `search.rank` | `candidate_source_ids`, `scores`, `ignored_words`, `availability_states`, `constraint_verdicts` |
+| `workflow.choose` | `chosen_ids`, `blocked_source_ids`, `blocked_reasons` |
+| `validation.validate_recommendations` | `recommendation_ids`, `eligibility`, `caveat_counts`, `rejection` |
+| `workflow.explain_no_match` | `output.value` (the message) |
+
+The graders in `evals/graders.py` read these attributes (Day 4: `day4/RESULTS.md`).
 
 A wrong answer can be followed from the trace: what the model read, which candidates the rules kept and why, which ones were chosen.

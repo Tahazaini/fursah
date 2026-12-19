@@ -52,7 +52,7 @@ from contextlib import contextmanager
 
 from .clock import riyadh_date
 from .infrastructure.dependencies import AppDependencies
-from .infrastructure.errors import ModelExecutionError, WorkflowTimeoutError
+from .infrastructure.errors import EvidenceValidationError, ModelExecutionError, WorkflowTimeoutError
 from .infrastructure.observability import start_span
 from .llm.client import ModelClient
 from .repository import describe_value
@@ -67,7 +67,7 @@ from .schemas import (
     Recommendation,
 )
 from .search.retrieval import search, words
-from .tools import candidate_summary, find_candidates
+from .tools import candidate_summary, find_candidates, known_words
 from .understanding.request_reading import read_request
 from .validation import validate_recommendations
 
@@ -143,11 +143,13 @@ def model_client(deps: AppDependencies) -> ModelClient:
 def _discover(request: DiscoveryRequest, deps: AppDependencies) -> DiscoveryResponse:
     step = _Steps(request.request_id, deps)
 
-    with step("read_request", "understanding") as span:
+    with step("understanding.read_request", "understanding") as span:
         filters = read_request(request.query, request.profile, request.constraints, model_client(deps),
                                request.constraint_resolution, today=riyadh_date(deps.now))
         span.set("input.value", request.query)
         span.set("output.value", json.dumps(filters.readable, ensure_ascii=False))
+        for key, value in filter_attributes(filters).items():
+            span.set(key, value)
         span.outcome = "conflict" if filters.conflicts else "read"
 
     if filters.conflicts:
@@ -160,31 +162,45 @@ def _discover(request: DiscoveryRequest, deps: AppDependencies) -> DiscoveryResp
             missing_explanations=["لم يذكر الطلب موضوعاً يمكن البحث عنه."],
         )
 
-    with step("search_opportunities", "tools") as span:
-        candidates = find_candidates(deps.repository, filters, request.profile, deps.now, CANDIDATE_POOL)
+    arguments = {"topic": filters.topic, "filters": filters.readable, "top_k": CANDIDATE_POOL}
+    with step("tool.search_opportunities", "tools", kind="TOOL") as span:
         span.set("tool.name", "search_opportunities")
-        span.set("input.value", json.dumps({"topic": filters.topic, "filters": filters.readable}, ensure_ascii=False))
+        span.set("input.value", json.dumps(arguments, ensure_ascii=False))
+        candidates = find_candidates(deps.repository, filters, request.profile, deps.now, CANDIDATE_POOL)
         span.set("output.value", json.dumps([candidate_summary(c) for c in candidates], ensure_ascii=False, default=str))
         span.evidence = [sid for c in candidates for sid in c.source_ids]
         span.outcome = f"{len(candidates)} candidates"
 
-    with step("choose", "workflow") as span:
+    with step("workflow.choose", "workflow") as span:
+        blocked = [c for c in candidates if blocks_recommendation(c)]
         chosen = choose(candidates, deps)
+        span.set("blocked_source_ids", [sid for c in blocked for sid in c.source_ids])
+        span.set("blocked_reasons", [",".join(c.constraints.unknowns) for c in blocked])
+        span.set("chosen_ids", [c.opportunity.opportunity_id for c in chosen])
         span.evidence = [sid for c in chosen for sid in c.source_ids]
         span.outcome = f"{len(chosen)} chosen"
 
     if not chosen:
-        with step("explain_no_match", "workflow") as span:
+        with step("workflow.explain_no_match", "workflow") as span:
             message = explain_no_match(filters, request, deps)
+            span.set("output.value", message)
             span.outcome = "no_match"
         return DiscoveryResponse(
             request_id=request.request_id, status=DiscoveryStatus.NO_MATCH, message=message,
             interpreted_filters=filters.readable,
         )
 
-    with step("validate_recommendations", "validation") as span:
+    with step("validation.validate_recommendations", "validation") as span:
         recommendations = [build_recommendation(c, filters, deps) for c in chosen]
-        validate_recommendations(recommendations, candidates)
+        span.set("recommendation_ids", [r.opportunity_id for r in recommendations])
+        span.set("eligibility", [r.eligibility_status.value for r in recommendations])
+        span.set("caveat_counts", [len(r.caveats) for r in recommendations])
+        try:
+            validate_recommendations(recommendations, candidates)
+        except EvidenceValidationError as exc:
+            span.set("rejection", str(exc)[:1000])
+            span.outcome = "rejected"
+            raise
         span.evidence = [sid for r in recommendations for sid in r.source_ids]
         span.outcome = "valid"
 
@@ -206,6 +222,22 @@ unknown fee does not match a fee limit, so such a candidate is not recommended."
 
 def blocks_recommendation(candidate: Candidate) -> bool:
     return bool(set(candidate.constraints.unknowns) - SOFT_UNKNOWNS)
+
+
+def filter_attributes(filters: SearchFilters) -> dict:
+    """What the model read, as span attributes the graders compare with the case."""
+    return {
+        "filters.topic": filters.topic,
+        "filters.cities": list(filters.cities),
+        "filters.types": list(filters.opportunity_types),
+        "filters.excluded_types": list(filters.excluded_types),
+        "filters.modes": list(filters.delivery_modes),
+        "filters.budget": -1.0 if filters.max_budget_sar is None else float(filters.max_budget_sar),
+        "filters.duration": -1 if filters.max_duration_days is None else filters.max_duration_days,
+        "filters.from": filters.available_from.isoformat() if filters.available_from else "",
+        "filters.to": filters.available_to.isoformat() if filters.available_to else "",
+        "filters.conflicts": list(filters.conflicts),
+    }
 
 
 def choose(candidates: list[Candidate], deps: AppDependencies | None = None) -> list[Candidate]:
@@ -379,7 +411,7 @@ def explain_no_match(filters: SearchFilters, request: DiscoveryRequest, deps: Ap
         Candidate(o, Availability("unknown", ""), check_constraints(o, SearchFilters(), request.profile))
         for o in deps.repository.all()
     ]
-    on_topic = search(filters.topic, everything, top_k=len(everything))
+    on_topic = search(filters.topic, everything, top_k=len(everything), known_words=known_words(deps.repository))
     if not on_topic:
         return f"لم أجد فرصاً عن «{filters.topic}» في الإعلانات المتاحة."
     reasons: Counter[str] = Counter()
@@ -410,10 +442,10 @@ class _Steps:
         self.deps = deps
 
     @contextmanager
-    def __call__(self, name: str, component: str):
+    def __call__(self, name: str, component: str, kind: str = "CHAIN"):
         record = _StepRecord()
         started = time.perf_counter()
-        with start_span(name, component=component) as span:
+        with start_span(name, component=component, **{"openinference.span.kind": kind}) as span:
             record.span = span
             try:
                 yield record
@@ -436,5 +468,10 @@ class _StepRecord:
         self.span = None
 
     def set(self, key: str, value) -> None:
-        if self.span is not None and value is not None:
-            self.span.set_attribute(key, value if isinstance(value, (str, bool, int, float)) else str(value))
+        if self.span is None or value is None:
+            return
+        if isinstance(value, (list, tuple)):
+            value = [v if isinstance(v, (str, bool, int, float)) else str(v) for v in value]
+        elif not isinstance(value, (str, bool, int, float)):
+            value = str(value)
+        self.span.set_attribute(key, value)

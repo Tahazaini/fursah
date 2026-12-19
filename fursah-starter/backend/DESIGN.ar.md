@@ -63,11 +63,17 @@ request ─► read_request (model, 1 call) ─► SearchFilters
 
 | النطاق | السمات |
 |---|---|
-| `read_request` | `input.value` (الطلب) و`output.value` (المرشّحات بالكلمات)، والنتيجة `read` أو `conflict` |
-| `search_opportunities` | `tool.name` و`input.value` (الموضوع والمرشّحات) و`output.value` (لكل مرشّح: التوفر والحكم والمجهولات والدرجة) و`evidence_ids` |
-| `choose` | `evidence_ids` للمختارين، والنتيجة `N chosen` |
-| `validate_recommendations` | `evidence_ids` للتوصيات، والنتيجة `valid` |
-| `explain_no_match` | النتيجة `no_match` |
+| `understanding.read_request` | `input.value` (الطلب) و`output.value` و`filters.*` (المدن والأنواع والطرق والميزانية والتواريخ والتعارضات) |
+| `llm.complete` (LLM) | `llm.model_name` والرسائل والإجابة و`llm.token_count.prompt/completion/total` و`llm.attempts` |
+| `tool.search_opportunities` (TOOL) | `tool.name` و`input.value` (المعاملات) و`output.value` (لكل مرشّح: التوفر والحكم والمجهولات والدرجة) |
+| `rules.availability` | `kept_count` و`dropped_by_state` |
+| `rules.constraints` | `kept_count` و`failed_count` و`unknown_count` |
+| `search.rank` | `candidate_source_ids` و`scores` و`ignored_words` و`availability_states` و`constraint_verdicts` |
+| `workflow.choose` | `chosen_ids` و`blocked_source_ids` و`blocked_reasons` |
+| `validation.validate_recommendations` | `recommendation_ids` و`eligibility` و`caveat_counts` و`rejection` |
+| `workflow.explain_no_match` | `output.value` (الرسالة) |
+
+المقيّمات في `evals/graders.py` تقرأ هذه السمات (اليوم الرابع: `day4/RESULTS.md`).
 
 يمكن تتبّع أي إجابة خاطئة من أثرها: ماذا قرأ النموذج، وأي المرشّحين أبقتهم القواعد ولماذا، وأيهم اختير.
 

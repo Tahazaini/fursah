@@ -34,3 +34,7 @@ jobs:
         run: |
           python -m app.data.prepare
           git diff --exit-code -- ../data/prepared
+      - name: Eval with the offline stand-in model (shared and team cases)
+        run: |
+          python -m evals.run_offline --label ci
+          python -m evals.run_offline --cases evals/team_cases.jsonl --label ci-team

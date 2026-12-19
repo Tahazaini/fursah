@@ -34,6 +34,8 @@ Design
   and the schema is added to the instructions instead. Either way the answer
   is checked here against the schema before anyone uses it.
 - temperature 0: the same request should read the same way every time.
+- Each complete() is one LLM span: the messages, the parsed answer, the
+  token counts the provider reports, and how many HTTP attempts it took.
 - The key lives only in the Authorization header. Logs record the status
   code, the model and the attempt, never the headers or the key.
 """
@@ -53,6 +55,7 @@ from ..infrastructure.errors import (
     ModelRateLimitedError,
     ModelTimeoutError,
 )
+from ..infrastructure.observability import start_span
 from .schema_check import problems
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
@@ -75,6 +78,25 @@ class ModelClient:
         return f"ModelClient(model={self.model!r}, base_url={self.base_url!r})"
 
     def complete(self, messages: list[dict], response_schema: dict) -> dict:
+        """One model call, traced as one LLM span (Day 4: input, output, tokens, model)."""
+        with start_span("llm.complete", **{
+            "openinference.span.kind": "LLM",
+            "llm.model_name": self.model,
+            "input.value": json.dumps(messages, ensure_ascii=False),
+        }) as span:
+            answer = self._complete(messages, response_schema)
+            usage = self.last_usage or {}
+            span.set_attribute("output.value", json.dumps(answer, ensure_ascii=False))
+            for key, name in (("prompt_tokens", "llm.token_count.prompt"),
+                              ("completion_tokens", "llm.token_count.completion"),
+                              ("total_tokens", "llm.token_count.total")):
+                if isinstance(usage.get(key), int):
+                    span.set_attribute(name, usage[key])
+            span.set_attribute("llm.attempts", self.calls)
+            return answer
+
+    def _complete(self, messages: list[dict], response_schema: dict) -> dict:
+        self.calls = 0
         body = {
             "model": self.model,
             "messages": messages,

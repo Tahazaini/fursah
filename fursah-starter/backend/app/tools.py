@@ -40,32 +40,83 @@ left.
 """
 from __future__ import annotations
 
+import json
+import weakref
+from collections import Counter
 from datetime import date, datetime
 
 from .infrastructure.errors import ToolExecutionError
+from .infrastructure.observability import start_span
 from .models import Candidate, Opportunity, SearchFilters
 from .repository import OpportunityRepository
 from .rules.availability import availability
 from .rules.constraints import check_constraints
 from .schemas import UserProfile
-from .search.retrieval import search
+from .search.retrieval import search, vocabulary, words
 
 REGISTRABLE = {"open", "unknown"}
 
 
 def find_candidates(repository: OpportunityRepository, filters: SearchFilters, profile: UserProfile,
                     now: datetime, top_k: int = 10) -> list[Candidate]:
-    """Every opportunity someone could still register for that does not fail the request, best topic match first."""
-    passed = []
-    for opportunity in repository.all():
-        state = availability(opportunity, now)
-        if state.state not in REGISTRABLE:
-            continue
-        result = check_constraints(opportunity, filters, profile)
-        if result.verdict == "fails":
-            continue
-        passed.append(Candidate(opportunity, state, result))
-    return search(filters.topic, passed, top_k)
+    """Every opportunity someone could still register for that does not fail the request, best topic match first.
+
+    Three custom spans (Day 4 · 2.2) record what no framework sees: which opportunities each rule removed
+    and why, and how the survivors were ranked. Attributes hold source IDs, so graders compare them with
+    the labelled source IDs directly.
+    """
+    with start_span("rules.availability", now=now.isoformat()) as span:
+        registrable, dropped = [], Counter()
+        for opportunity in repository.all():
+            state = availability(opportunity, now)
+            if state.state in REGISTRABLE:
+                registrable.append((opportunity, state))
+            else:
+                dropped[state.state] += 1
+        span.set_attribute("kept_count", len(registrable))
+        span.set_attribute("dropped_count", sum(dropped.values()))
+        span.set_attribute("dropped_by_state", json.dumps(dict(sorted(dropped.items()))))
+
+    with start_span("rules.constraints", filters=json.dumps(filters.readable, ensure_ascii=False)) as span:
+        passed, failed = [], []
+        for opportunity, state in registrable:
+            result = check_constraints(opportunity, filters, profile)
+            if result.verdict == "fails":
+                failed.append(opportunity)
+                continue
+            passed.append(Candidate(opportunity, state, result))
+        span.set_attribute("kept_count", len(passed))
+        span.set_attribute("failed_count", len(failed))
+        span.set_attribute("unknown_count", sum(c.constraints.verdict == "unknown" for c in passed))
+
+    with start_span("search.rank", topic=filters.topic, top_k=top_k, pool=len(passed)) as span:
+        known = known_words(repository)
+        span.set_attribute("ignored_words", [w for w in dict.fromkeys(words(filters.topic)) if not known.get(w)])
+        ranked = search(filters.topic, passed, top_k, known)
+        span.set_attribute("candidate_ids", [c.opportunity.opportunity_id for c in ranked])
+        span.set_attribute("candidate_source_ids", [sid for c in ranked for sid in c.source_ids])
+        span.set_attribute("scores", [float(c.score) for c in ranked])
+        span.set_attribute("availability_states", [c.availability.state for c in ranked])
+        span.set_attribute("constraint_verdicts", [c.constraints.verdict for c in ranked])
+    return ranked
+
+
+_VOCABULARIES: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+
+def known_words(repository) -> Counter:
+    """The store's vocabulary, built once per repository."""
+    try:
+        cached = _VOCABULARIES.get(repository)
+    except TypeError:  # an object that cannot be weakly referenced
+        cached = None
+    if cached is None:
+        cached = vocabulary(repository.all())
+        try:
+            _VOCABULARIES[repository] = cached
+        except TypeError:
+            pass
+    return cached
 
 
 def candidate_summary(candidate: Candidate) -> dict:
