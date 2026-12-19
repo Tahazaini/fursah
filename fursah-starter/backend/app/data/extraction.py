@@ -304,7 +304,8 @@ class _Reader:
         count = self.find(ar("يشمل") + r"\s+(?P<n>[0-9]+)\s+" + ar("لقاءات"))
         if count:
             self.put("session_count", int(count["n"]), count.group(0))
-        hours = self.find(ar("مدة كل لقاء") + r"\s+(?P<h>" + ar("ساعتان") + "|" + ar("ساعة واحدة") + r"|[0-9]+\s+" + ar("ساعات") + ")")
+        amount = ar("ساعتان") + "|" + ar("ساعة واحدة") + r"|[0-9]+\s+" + ar("ساعات")
+        hours = self.find(ar("مدة كل لقاء") + r"\s+(?P<h>" + amount + ")")
         if hours:
             words = normalize(hours["h"])
             value = 2 if "ساعتان" in words else 1 if "واحده" in words else int(re.sub(r"\D", "", words))

@@ -2,24 +2,67 @@
 
 **English** | [العربية](DESIGN.ar.md)
 
-Fill in this page as you build. Keep it to one page.
-
 ## Shape
 
-No agent, one agent, or several? Who decides what happens next: your code, one coordinating agent, or agents passing work to each other?
+**No agent.** A fixed pipeline in code decides every step. The model is called **once**, to read the Arabic request into filters. Everything after that is a rule with its own check: availability, constraints, ranking, choosing, wording and validation.
+
+Why: the dataset is small (900 opportunities) and every decision in the eval is a rule of meaning (an unknown fee is not free, a date-only deadline is open all day, a conflict is uncertain). Rules give the same answer every time, cost nothing, and can be tested one by one. An agent would add cost, latency and a new way to fail without improving any of those decisions.
 
 ## Steps
 
-From request to reply, in order. For each step: which block or agent, its input, its output.
+```text
+request ─► read_request (model, 1 call) ─► SearchFilters
+             │ query and form disagree ──────────────► needs_info (constraint_conflict)
+             │ no searchable topic ──────────────────► needs_info (query)
+             ▼
+         find_candidates (tools.py)
+             availability ─► drop closed/full/cancelled/passed/ended/not open yet
+             check_constraints ─► drop "fails", keep "fits" and "unknown"
+             search (retrieval.py) ─► top 10 by topic coverage
+             ▼
+         choose (workflow.py)
+             drop candidates whose unknowns include a limit the user set
+             keep matches within 80% of the best score
+             order: effectively open ─► has a deadline ─► deadline not today ─► fits ─► score
+             take 3 ─► none left ───────────────────► no_match + the reasons, counted
+             ▼
+         build_recommendation ─► reason, caveats, next_action, source_ids
+             ▼
+         validate_recommendations ─► ok (1-3 recommendations)
+```
+
+| Step | Block | Input | Output |
+|---|---|---|---|
+| Read | `understanding/request_reading.py` + `llm/client.py` | query, profile, form | `SearchFilters`, with `conflicts` and `readable` |
+| Find | `tools.find_candidates` | filters, profile, `deps.now` | ranked `Candidate`s |
+| Choose | `workflow.choose` | candidates | up to 3 |
+| Build | `workflow.build_recommendation` | candidate | `Recommendation` in Arabic |
+| Check | `validation.py` | recommendations, candidates | the same list, or `EvidenceValidationError` |
+
+Offline, before the server: `extraction.py` (rules, exact quotes) ─► `grouping.py` (same organizer + title + type) ─► `prepare.py` writes `data/prepared/opportunities.json`.
 
 ## Tools
 
-Which agent may call which tool, and why.
+No agent calls tools. The workflow calls the same functions directly: `find_candidates` (the dict version is `search_opportunities`), and the recommendation is built from the candidate's settled facts. `get_opportunity_details` and `check_deadline` are kept for an agent or a grader; both refuse an ID outside the request's candidates or the store.
 
 ## Where it stops
 
-What ends the loop: a step limit, a time limit, a validated answer. What happens when the model fails or answers badly.
+- There is no loop: one pass, one model call.
+- Time limit: the whole search runs under `asyncio.wait_for(settings.workflow_timeout_seconds)` → `WorkflowTimeoutError`. One model call is limited by `model_timeout_seconds` → `ModelTimeoutError`.
+- The model fails: 401 → `ModelKeyRejectedError` (no retry); 429 → `ModelRateLimitedError`; 5xx or network → two retries, then `ModelExecutionError`.
+- The model answers badly: the answer is checked against the schema in the client, and again in `read_request` (types, dates, cities from `profile-options.json`) → `InvalidModelOutputError`. Unchecked output is never used.
+- A recommendation the data does not support is never repaired: `validate_recommendations` raises and the server answers with an error code.
 
 ## What I trace
 
-The spans you record and the attributes on each, so a failing case can be explained from its trace.
+One trace line (`deps.tracer`) and one Phoenix span (`start_span`) per step, with `outcome`, `elapsed_ms` and `evidence_ids`:
+
+| Span | Attributes |
+|---|---|
+| `read_request` | `input.value` (the query), `output.value` (the filters in words), outcome `read` or `conflict` |
+| `search_opportunities` | `tool.name`, `input.value` (topic + filters), `output.value` (each candidate: availability, verdict, unknowns, score), `evidence_ids` |
+| `choose` | `evidence_ids` of the chosen candidates, outcome `N chosen` |
+| `validate_recommendations` | `evidence_ids` of the recommendations, outcome `valid` |
+| `explain_no_match` | outcome `no_match` |
+
+A wrong answer can be followed from the trace: what the model read, which candidates the rules kept and why, which ones were chosen.

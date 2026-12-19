@@ -113,8 +113,8 @@ def _catalog_cities(data_dir: Path) -> tuple[str, ...]:
     return tuple(load_profile_catalog(data_dir).get("CITIES", []))
 
 
-def catalog_cities() -> tuple[str, ...]:
-    cities = _catalog_cities(get_settings().data_dir)
+def catalog_cities(data_dir: Path | None = None) -> tuple[str, ...]:
+    cities = _catalog_cities(data_dir or get_settings().data_dir)
     if not cities:  # a missing catalog must not turn every city into an error
         raise InvalidModelOutputError("the city list (data/profile-options.json) could not be read")
     return cities
