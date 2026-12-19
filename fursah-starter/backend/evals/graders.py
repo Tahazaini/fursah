@@ -121,7 +121,7 @@ def _recommended_sources(response):
 def grade_reading(case, response, spans):
     """Every value the user set in the form must reach the filters, and the topic must not be empty."""
     span = _span(spans, "understanding.read_request")
-    if span is None:
+    if span is None or response.status.value == "error":  # an error says nothing about the reading
         return None
     form = case.get("constraints", {})
     expected = {
